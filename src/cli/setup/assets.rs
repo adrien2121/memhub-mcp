@@ -32,9 +32,8 @@ pub(super) const TOKENIZER: Asset = Asset {
     sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
 };
 
-/// onnxruntime 1.31.0 for this platform (macOS and Linux: the official PyPI wheel's library,
-/// without the GitHub build's debug symbols); `None` where no official build exists (e.g. macOS
-/// x86_64).
+/// onnxruntime 1.31.0 for this platform (the official PyPI wheel's library, without the GitHub
+/// build's debug symbols); `None` where no official build exists (e.g. macOS x86_64).
 pub(super) const ORT: Option<Asset> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     Some(Asset {
         url: "https://files.pythonhosted.org/packages/e0/2b/117f94d73a3bac4276c285c47e384e1b3ea67b191aa4c7592df9d3f4a136/onnxruntime-1.31.0-cp313-cp313-macosx_14_0_arm64.whl",
@@ -64,12 +63,12 @@ pub(super) const ORT: Option<Asset> = if cfg!(all(target_os = "macos", target_ar
     })
 } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     Some(Asset {
-        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-1.31.0.zip",
+        url: "https://files.pythonhosted.org/packages/c4/86/05ed2056f43b27aaf12ebc592ebd9037a26bed315958cf882f43425fd469/onnxruntime-1.31.0-cp313-cp313-win_amd64.whl",
         archive: Some((
-            "3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195",
-            "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll",
+            "73e0165d58ece068c2a8a1c477c90b38e5a8adbbd399fdfdfd4bd79cbc28ff8d",
+            "onnxruntime/capi/onnxruntime.dll",
         )),
-        sha256: "0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c",
+        sha256: "417bed96648ef4c6b5b9df0f7518350c7315bfbda702bc29dcf6296061156c8c",
     })
 } else {
     None
