@@ -11,6 +11,8 @@ use crate::error::{Error, Result};
 mod assets;
 mod connect;
 mod fetch;
+#[cfg(test)]
+mod fetch_tests;
 mod menu;
 #[cfg(test)]
 mod menu_tests;

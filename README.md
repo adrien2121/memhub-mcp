@@ -24,7 +24,7 @@ memhub-mcp setup
 ```
 
 `setup` downloads the model and onnxruntime (SHA-256 pinned), connects memhub-mcp to
-Claude Code, Codex, Gemini CLI, Cursor, omp, Claude Desktop and VS Code, and can add a
+Claude Code, Codex, Gemini CLI, Cursor, omp, Copilot CLI, Claude Desktop and VS Code, and can add a
 "use your notes" rule to their instruction files. Safe to re-run; changed files are backed
 up as `.bak`. Flags: `memhub-mcp setup --help`.
 
@@ -42,6 +42,7 @@ client's MCP config file, merging into `mcpServers` if it already exists:
 | Cursor | `~/.cursor/mcp.json` |
 | Gemini CLI | `~/.gemini/settings.json` |
 | omp | `~/.omp/agent/mcp.json` |
+| Copilot CLI | `~/.copilot/mcp-config.json`, add `"type": "local"`, `"tools": ["*"]` |
 | Claude Desktop | `<app config>/Claude/claude_desktop_config.json` |
 | VS Code | `<app config>/Code/User/mcp.json`, key `"servers"`, add `"type": "stdio"` |
 | Claude Code | no file: `claude mcp add --scope user memhub-mcp -- memhub-mcp` |

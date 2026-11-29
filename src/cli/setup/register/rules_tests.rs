@@ -86,6 +86,7 @@ fn file_locations() {
     assert_eq!(file("codex", home, Some(Path::new("/c"))), Some(PathBuf::from("/c/AGENTS.md")));
     assert_eq!(file("gemini", home, None), Some(home.join(".gemini/GEMINI.md")));
     assert_eq!(file("omp", home, None), Some(home.join(".omp/agent/AGENTS.md")));
+    assert_eq!(file("copilot", home, None), Some(home.join(".copilot/copilot-instructions.md")));
     for id in ["cursor", "claude-desktop", "vscode"] {
         assert_eq!(file(id, home, None), None);
     }

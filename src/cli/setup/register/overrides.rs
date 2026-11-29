@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::error::{Error, Result};
 
 /// Client names accepted by `--path`.
-pub(crate) const CLIENTS: [&str; 7] = ["claude-code", "codex", "gemini", "cursor", "omp", "claude-desktop", "vscode"];
+pub(crate) const CLIENTS: [&str; 8] =
+    ["claude-code", "codex", "gemini", "cursor", "omp", "copilot", "claude-desktop", "vscode"];
 
 /// Override path per client name: the CLI executable (claude-code, codex) or the config file.
 pub(crate) type Overrides = HashMap<&'static str, PathBuf>;

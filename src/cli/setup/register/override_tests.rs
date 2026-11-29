@@ -60,6 +60,15 @@ fn override_parent_missing_fails() -> Result<()> {
     Ok(())
 }
 
+/// Proves `--path copilot=<path>` is accepted and expands `~/`.
+#[test]
+fn copilot_override_parses() -> Result<()> {
+    let home = temp("copilot")?;
+    let paths = parse(&["copilot=~/x/mcp-config.json".into()], &home).map_err(std::io::Error::other)?;
+    assert_eq!(paths["copilot"], home.join("x/mcp-config.json"));
+    Ok(())
+}
+
 /// Proves a CLI override runs the given executable and the other CLI keeps its default name.
 #[test]
 fn cli_override_runs_given_executable() -> Result<()> {

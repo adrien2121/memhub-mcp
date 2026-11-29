@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod copilot_tests;
 mod command;
 mod json;
 #[cfg(test)]
@@ -89,6 +91,8 @@ pub(super) fn clients(home: &Path, app_config: &Path, exe: &Path, paths: &Overri
         file("cursor", "Cursor", home.join(".cursor/mcp.json"), "mcpServers", &command),
         file("omp", "omp", home.join(".omp/agent/mcp.json"), "mcpServers", &command),
     ];
+    let copilot = json!({ "type": "local", "command": exe, "tools": ["*"] });
+    out.push(file("copilot", "Copilot CLI", home.join(".copilot/mcp-config.json"), "mcpServers", &copilot));
     if cfg!(any(target_os = "macos", windows)) || paths.contains_key("claude-desktop") {
         let default = app_config.join("Claude/claude_desktop_config.json");
         out.push(file("claude-desktop", "Claude Desktop", default, "mcpServers", &command));

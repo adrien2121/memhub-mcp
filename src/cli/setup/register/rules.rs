@@ -45,6 +45,7 @@ pub(crate) fn file(id: &str, home: &Path, codex_home: Option<&Path>) -> Option<P
         "codex" => Some(codex_home.map_or_else(|| home.join(".codex"), Path::to_path_buf).join("AGENTS.md")),
         "gemini" => Some(home.join(".gemini/GEMINI.md")),
         "omp" => Some(home.join(".omp/agent/AGENTS.md")),
+        "copilot" => Some(home.join(".copilot/copilot-instructions.md")),
         _ => None,
     }
 }

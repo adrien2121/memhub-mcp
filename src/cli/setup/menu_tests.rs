@@ -32,7 +32,7 @@ fn drive(home: &Path, mode: Mode, input: &str, calls: &mut Vec<String>) -> Resul
 /// Proves Enter accepts the found tools, and "yes" adds the rule to files or prints it to paste.
 #[test]
 fn accept_defaults_with_rules() -> Result<()> {
-    let home = home("accept", &[".gemini", ".cursor", ".claude"])?;
+    let home = home("accept", &[".gemini", ".cursor", ".claude", ".copilot"])?;
     let mut calls = Vec::new();
     let out = drive(&home, Mode::Ask, "\n\n", &mut calls)?;
     assert!(out.contains("[x] gemini") && out.contains("[ ] omp") && out.contains("(not found)"), "{out}");
@@ -43,6 +43,9 @@ fn accept_defaults_with_rules() -> Result<()> {
     assert!(calls.contains(&"claude mcp add --scope user memhub-mcp -- /abs/memhub-mcp".into()), "{calls:?}");
     assert!(fs::read_to_string(home.join(".gemini/GEMINI.md"))?.contains("memhub-mcp:start"));
     assert!(fs::read_to_string(home.join(".claude/CLAUDE.md"))?.contains("memhub-mcp:start"));
+    assert!(out.contains("Copilot CLI: registered; rule added to"), "{out}");
+    assert!(fs::read_to_string(home.join(".copilot/copilot-instructions.md"))?.contains("memhub-mcp:start"));
+    assert!(home.join(".copilot/mcp-config.json").exists());
     assert!(!home.join(".omp").exists());
     Ok(())
 }

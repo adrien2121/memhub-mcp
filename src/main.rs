@@ -43,7 +43,7 @@ enum Command {
     Setup {
         /// Use this path for a client instead of its default: `<client>=<path>`. The path is the
         /// CLI for claude-code/codex, else the config file. Clients: claude-code, codex, gemini,
-        /// cursor, omp, claude-desktop, vscode. Repeatable.
+        /// cursor, omp, copilot, claude-desktop, vscode. Repeatable.
         #[arg(long = "path", value_name = "CLIENT=PATH")]
         paths: Vec<String>,
         /// Without the menu, also add a short "use memhub-mcp" rule to each connected tool's
