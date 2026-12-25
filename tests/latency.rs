@@ -114,7 +114,7 @@ fn seeded_store() -> Arc<SqliteStore> {
     {
         for c in pending {
             seed += 1;
-            assert!(s.set_embedding(c.id, &vector(seed)).unwrap());
+            assert_eq!(s.set_embeddings(&[(c.id, vector(seed))]).unwrap(), 1);
         }
     }
     Arc::new(s)

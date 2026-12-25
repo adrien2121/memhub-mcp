@@ -107,9 +107,58 @@ fn setup(name: &str) -> Result<(NoteService, Note)> {
     Ok((svc, created))
 }
 
-/// Applies each edit op in turn (replace section, append, set tags, replace body) and checks the body, tags, and version after each step.
+/// Checks `remember` against a real store: a new title is created; a second save appends on a new line,
+/// adds tags and bumps the version; resending a request key writes nothing; a blank key is rejected.
 ///
-/// Asserts the exact body strings and that the final version is 5.
+/// # Errors
+/// * Propagates setup and remember errors.
+///
+/// # Panics
+/// Panics on any mismatch.
+#[test]
+fn remember_creates_appends_and_dedupes_keys() -> Result<()> {
+    let (svc, _) = setup("remember")?;
+    let save = |key: &str, text: &str, tag: &str| {
+        svc.remember(key, &NewNote { title: "R".into(), body: text.into(), tags: vec![Tag(tag.into())] })
+    };
+    let first = save("k1", "one", "a")?;
+    assert_eq!((first.body.as_str(), first.version), ("one", 1));
+    let second = save("k2", "two", "b")?;
+    assert_eq!((second.id, second.body.as_str(), second.version), (first.id, "one\ntwo", 2));
+    assert_eq!(second.tags, vec![Tag("a".into()), Tag("b".into())]);
+    let retried = save("k2", "two", "b")?;
+    assert_eq!((retried.body.as_str(), retried.version), ("one\ntwo", 2), "a resent key appends nothing");
+    let replayed_create = save("k1", "one", "a")?;
+    assert_eq!(replayed_create.body, "one\ntwo");
+    assert_eq!(svc.read_id(first.id)?.body, "one\ntwo");
+    assert!(matches!(save(" ", "x", "a"), Err(Error::InvalidInput(_))));
+    let big = svc.remember("k3", &NewNote { title: "R".into(), body: "x".repeat(MAX_BODY), tags: vec![] });
+    assert!(matches!(big, Err(Error::TooLarge(_))));
+    Ok(())
+}
+
+/// Checks that a request key stops deduplicating once its note is deleted, so the key can create a new note.
+///
+/// # Errors
+/// * Propagates setup, remember and delete errors.
+///
+/// # Panics
+/// Panics on any mismatch.
+#[test]
+fn remember_key_is_freed_by_delete() -> Result<()> {
+    let (svc, _) = setup("remember_delete")?;
+    let note = NewNote { title: "D".into(), body: "x".into(), tags: vec![] };
+    let first = svc.remember("k", &note)?;
+    svc.delete(first.id)?;
+    let again = svc.remember("k", &note)?;
+    assert_ne!(again.id, first.id);
+    assert_eq!(svc.read_title("D")?.body, "x");
+    Ok(())
+}
+
+/// Applies each edit op in turn (replace section, set tags, replace body) and checks the body, tags, and version after each step.
+///
+/// Asserts the exact body strings and that the final version is 4.
 ///
 /// # Errors
 /// * Propagates edit errors.
@@ -121,12 +170,10 @@ fn every_edit_op() -> Result<()> {
     let (svc, n) = setup("every_edit_op")?;
     let n = svc.edit(n.id, 1, EditOp::ReplaceSection { heading: "A".into(), content: "x".into() })?;
     assert_eq!(n.body, "# A\nx\n# B\nb\n");
-    let n = svc.edit(n.id, 2, EditOp::Append("tail".into()))?;
-    assert_eq!(n.body, "# A\nx\n# B\nb\ntail");
-    let n = svc.edit(n.id, 3, EditOp::SetTags(vec![Tag("k".into())]))?;
-    assert_eq!((n.tags.len(), n.body.len()), (1, 16));
-    let n = svc.edit(n.id, 4, EditOp::ReplaceBody("new".into()))?;
-    assert_eq!((n.body.as_str(), n.version, n.tags.len()), ("new", 5, 1));
+    let n = svc.edit(n.id, 2, EditOp::SetTags(vec![Tag("k".into())]))?;
+    assert_eq!((n.tags.len(), n.body.len()), (1, 12));
+    let n = svc.edit(n.id, 3, EditOp::ReplaceBody("new".into()))?;
+    assert_eq!((n.body.as_str(), n.version, n.tags.len()), ("new", 4, 1));
     Ok(())
 }
 
@@ -142,9 +189,9 @@ fn edit_errors() -> Result<()> {
     let (svc, n) = setup("edit_errors")?;
     let missing = EditOp::ReplaceSection { heading: "Z".into(), content: "x".into() };
     assert!(matches!(svc.edit(n.id, 1, missing), Err(Error::InvalidInput(_))));
-    let stale = svc.edit(n.id, 9, EditOp::Append("x".into()));
+    let stale = svc.edit(n.id, 9, EditOp::ReplaceBody("x".into()));
     assert!(matches!(stale, Err(Error::VersionMismatch { expected: 9, actual: 1 })));
-    assert!(matches!(svc.edit(NoteId(99), 1, EditOp::Append("x".into())), Err(Error::NotFound)));
+    assert!(matches!(svc.edit(NoteId(99), 1, EditOp::ReplaceBody("x".into())), Err(Error::NotFound)));
     Ok(())
 }
 
@@ -163,7 +210,7 @@ fn tags_only_edit_keeps_updated_at() -> Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let tagged = svc.edit(n.id, 1, EditOp::SetTags(vec![Tag("k".into())]))?;
     assert_eq!((tagged.updated_at, tagged.version, tagged.tags.len()), (n.updated_at, 2, 1));
-    let edited = svc.edit(n.id, 2, EditOp::Append("x".into()))?;
+    let edited = svc.edit(n.id, 2, EditOp::ReplaceBody("x".into()))?;
     assert!(edited.updated_at > n.updated_at);
     Ok(())
 }
@@ -203,7 +250,6 @@ fn rejects_bodies_over_the_size_cap() -> Result<()> {
     assert!(too_big(svc.write(big, false)));
     assert!(matches!(svc.read_title("Big"), Err(Error::NotFound)));
     assert!(too_big(svc.edit(n.id, 1, EditOp::ReplaceBody("x".repeat(MAX_BODY + 1)))));
-    assert!(too_big(svc.edit(n.id, 1, EditOp::Append("x".repeat(MAX_BODY)))));
     let section = EditOp::ReplaceSection { heading: "A".into(), content: "x".repeat(MAX_BODY) };
     assert!(too_big(svc.edit(n.id, 1, section)));
     assert_eq!(svc.read_id(n.id)?.version, 1, "rejected edits leave the note untouched");

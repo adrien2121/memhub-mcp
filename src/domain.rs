@@ -85,5 +85,5 @@ pub struct Page<T> {
 
 mod note;
 mod search;
-pub use note::{Chunk, EditOp, NewChunk, NewNote, Note};
+pub use note::{Chunk, EditOp, NewChunk, NewNote, Note, Remember};
 pub use search::{EmbedderChange, ReembedStatus, SearchFilter, SearchRequest, SearchResults};

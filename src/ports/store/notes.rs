@@ -1,6 +1,6 @@
 //! Note records: create, read, edit, delete, list and re-chunk notes.
 
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Tag};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Remember, Tag};
 use crate::error::Result;
 
 /// Durable note records and their chunk sets; part of [`super::NoteStore`].
@@ -19,6 +19,24 @@ pub trait NoteRecords {
     /// * [`crate::error::Error::Conflict`] - The title is taken and `overwrite` is false.
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
     fn create(&self, note: &NewNote, chunks: &[NewChunk], overwrite: bool) -> Result<Note>;
+
+    /// Applies `write` and records `key` in one transaction, unless `key` was already recorded
+    /// for a live note: then nothing is written and that note is returned as stored.
+    ///
+    /// # Arguments
+    /// * `key` - Client request key; a retried call resends it.
+    /// * `write` - Create the note, or store its appended body and merged tags.
+    /// * `chunks` - Chunks of the resulting body, each awaiting an embedding.
+    ///
+    /// # Returns
+    /// The stored note.
+    ///
+    /// # Errors
+    /// * [`crate::error::Error::Conflict`] - Creating, but the title was taken meanwhile.
+    /// * [`crate::error::Error::NotFound`] - Appending, but the note was deleted meanwhile.
+    /// * [`crate::error::Error::VersionMismatch`] - Appending, but the note changed meanwhile.
+    /// * [`crate::error::Error::Storage`] - The storage engine fails.
+    fn remember(&self, key: &str, write: Remember<'_>, chunks: &[NewChunk]) -> Result<Note>;
 
     /// Reads a live note by id.
     ///

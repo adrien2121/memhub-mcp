@@ -11,6 +11,7 @@ use crate::ports::embedder::{SharedEmbedder, Tokenizer};
 use crate::ports::store::NoteStore;
 
 mod access;
+mod remember;
 
 /// Validates input and applies edits on top of a [`NoteStore`].
 pub struct NoteService {
@@ -89,7 +90,7 @@ impl NoteService {
     /// # Arguments
     /// * `id` - Note to edit.
     /// * `expected_version` - Version the caller last read.
-    /// * `op` - Replace body, append, replace one Markdown section, or set tags.
+    /// * `op` - Replace body, replace one Markdown section, or set tags.
     ///
     /// # Returns
     /// The edited note with its incremented version.
@@ -106,7 +107,6 @@ impl NoteService {
         let (mut body, mut tags) = (note.body.clone(), note.tags);
         match op {
             EditOp::ReplaceBody(text) => body = text,
-            EditOp::Append(text) => body.push_str(&text),
             EditOp::ReplaceSection { heading, content } => body = section::replace(&body, &heading, &content)?,
             EditOp::SetTags(new) => tags = new,
         }

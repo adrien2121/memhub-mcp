@@ -23,24 +23,29 @@ impl EmbeddingQueue for SqliteStore {
         self.read(|c| chunks::pending(c, after, limit))
     }
 
-    /// Stores `vector` on `chunk` in one `IMMEDIATE` write transaction; if stored, adds it to the
-    /// in-memory vector tier after commit (which may rebuild the index once the count passes the
-    /// exact-scan threshold).
+    /// Stores the batch in one `IMMEDIATE` write transaction; after commit, adds only the vectors
+    /// actually stored to the in-memory tier (which may rebuild the index once the count passes the
+    /// exact-scan threshold), so deleted or already embedded chunks never enter it.
     ///
     /// # Arguments
-    /// * `chunk` - the chunk to update.
-    /// * `vector` - the embedding; must be finite and not all zeros.
+    /// * `batch` - chunks with embeddings; each must be finite and not all zeros.
     ///
     /// # Returns
-    /// `true` if stored; `false` if the chunk was deleted or already embedded meanwhile.
+    /// How many were stored; the rest were deleted or already embedded meanwhile.
     ///
     /// # Errors
-    /// * [`Error::InvalidInput`](crate::error::Error::InvalidInput) - `vector` has a non-finite value or is all zeros.
-    /// * [`Error::Storage`](crate::error::Error::Storage) - a lock is poisoned, SQLite fails, or the index rejects the vector.
-    fn set_embedding(&self, chunk: ChunkId, vector: &[f32]) -> Result<bool> {
+    /// * [`Error::InvalidInput`](crate::error::Error::InvalidInput) - a vector has a non-finite value or is all zeros.
+    /// * [`Error::Storage`](crate::error::Error::Storage) - a lock is poisoned, SQLite fails, or the index rejects a vector.
+    fn set_embeddings(&self, batch: &[(ChunkId, Vec<f32>)]) -> Result<usize> {
         let (stored, build) = self.write(
-            |tx| chunks::set_embedding(tx, chunk, vector),
-            |_, stored| Ok((stored, if stored { self.remember(chunk, vector)? } else { None })),
+            |tx| batch.iter().map(|(id, v)| chunks::set_embedding(tx, *id, v)).collect::<Result<Vec<bool>>>(),
+            |_, stored| {
+                let mut build = None;
+                for ((id, v), _) in batch.iter().zip(&stored).filter(|(_, s)| **s) {
+                    build = self.remember(*id, v)?.or(build);
+                }
+                Ok((stored.iter().filter(|s| **s).count(), build))
+            },
         )?;
         if let Some(id) = build {
             self.build_index(id)?;

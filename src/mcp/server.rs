@@ -16,7 +16,7 @@ use crate::app::search::SearchService;
 use crate::domain::{Note, NoteId};
 use crate::error::Result;
 
-/// What `write_note` and `edit_note` return: enough to chain the next edit, without echoing the body.
+/// What `remember` and `edit_note` return: enough to chain the next edit, without echoing the body.
 #[derive(Serialize)]
 pub(crate) struct Receipt {
     id: NoteId,
@@ -108,7 +108,7 @@ impl MemoryServer {
     name = "memhub-mcp",
     instructions = "memhub-mcp is your long-term memory: notes that persist across sessions and projects. \
 Before starting a task, search notes for related past work. After solving a problem, making a decision or \
-learning a fact, save a note. Edit an existing note instead of writing a duplicate."
+learning a fact, call remember: it appends to the note with that title or creates it, in one call."
 )]
 impl ServerHandler for MemoryServer {}
 

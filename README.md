@@ -52,6 +52,13 @@ client's MCP config file, merging into `mcpServers` if it already exists:
 `~/.config` on Linux. Claude Desktop needs the full path as `command`
 (`which memhub-mcp`; Windows: `where.exe memhub-mcp`).
 
+## Tools
+
+`remember` saves: it appends to the note with that title or creates it, in one call, with no
+prior read or version. Resending the same `request_key` does not save twice. `search_notes`,
+`read_note` and `list_notes` read; `edit_note` rewrites a body or section or replaces tags;
+`delete_note` deletes. Embedding runs in the background after the save returns.
+
 ## Commands
 
 `setup` · `import <dir>` · `backup <path>` · `reembed` · `daemon`

@@ -55,7 +55,7 @@ fn drain(store: &SqliteStore, embedder: &SharedEmbedder) -> usize {
         }
         for c in batch {
             let v = embedder.lock().unwrap().embed(&c.text, Kind::Document).unwrap();
-            assert!(store.set_embedding(c.id, &v).unwrap());
+            assert_eq!(store.set_embeddings(&[(c.id, v)]).unwrap(), 1);
             n += 1;
         }
     }
@@ -114,10 +114,11 @@ fn append_to_three_chunk_note_queues_one_chunk() {
     // Window 8, stride 7: 20 words make chunks at 0, 7, 14.
     let n = svc.write(note("t", &words(0..20)), false).unwrap();
     assert_eq!(drain(&store, &embedder), 3);
-    let edited = svc.edit(n.id, n.version, EditOp::Append("x1 ".into())).unwrap();
+    let edited = svc.remember("k", &note("t", "x1 ")).unwrap();
+    assert_eq!(edited.id, n.id);
     assert_eq!(store.pending_count().unwrap(), 1, "only the last chunk changed");
     assert_eq!(store.chunk_count().unwrap(), 3);
-    assert_eq!(edited.body, format!("{}x1 ", words(0..20)));
+    assert_eq!(edited.body, format!("{}\nx1 ", words(0..20)));
 }
 
 /// Proves appending to a ~1 MB note (over 1000 chunks) queues at most 2 chunks for re-embedding.
@@ -137,9 +138,10 @@ fn append_to_big_note_queues_constant_chunks() {
     assert!(total > 1000, "{total}");
     // Cheap fixed vectors: this test counts queued chunks, not search quality.
     for c in store.pending_chunks(memhub_mcp::domain::ChunkId(0), total).unwrap() {
-        store.set_embedding(c.id, &[1.0, 0.0]).unwrap();
+        store.set_embeddings(&[(c.id, vec![1.0, 0.0])]).unwrap();
     }
-    svc.edit(n.id, n.version, EditOp::Append("tail words here ".into())).unwrap();
+    let edited = svc.remember("k", &note("big", "tail words here ")).unwrap();
+    assert_eq!(edited.id, n.id);
     let queued = store.pending_count().unwrap();
     assert!(queued <= 2, "append queued {queued} of {total} chunks");
 }
@@ -200,7 +202,7 @@ fn duplicate_text_keeps_the_embedded_row() {
     let c = |seq: u32, start: usize| NewChunk { seq, start, end: start + 3, text: "dup".into() };
     let n = store.create(&note("d", "dup dup"), &[c(0, 0), c(1, 4)], false).unwrap();
     let pending = store.pending_chunks(memhub_mcp::domain::ChunkId(0), 8).unwrap();
-    store.set_embedding(pending[1].id, &[1.0, 0.0]).unwrap();
+    store.set_embeddings(&[(pending[1].id, vec![1.0, 0.0])]).unwrap();
     store.edit(n.id, n.version, "dup", &[], &[c(0, 0)]).unwrap();
     assert_eq!((store.pending_count().unwrap(), store.chunk_count().unwrap()), (0, 1));
 }

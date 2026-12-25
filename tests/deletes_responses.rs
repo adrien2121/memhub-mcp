@@ -89,18 +89,36 @@ fn delete_purges_text_and_fts_row() {
 /// text, so unchanged chunks keep their embedding); below version 3 it also drops `embed_attempts`
 /// (added by the schema version 3 migration: failed embedding attempts per chunk); and for version 1
 /// it inserts an old-style soft-deleted note, which the schema version 2 migration must purge.
+/// It always drops `request_keys` (added by the schema version 5 migration); version 4 keeps
+/// everything else and seeds the live note with its hash already set.
 /// Every rewind inserts one live note with an embedded chunk so the version 4 `text_hash` backfill
 /// has a row to hash, then sets `PRAGMA user_version`.
 ///
 /// # Arguments
 /// * `path` - SQLite database file; created/opened with the current schema first, then altered in place.
-/// * `version` - Target schema version to simulate (0..=3).
+/// * `version` - Target schema version to simulate (1..=4).
 ///
 /// # Panics
 /// Panics if opening, any SQL statement, or the FTS sanity assertion for the soft-deleted note fails.
 fn rewind(path: &std::path::Path, version: u32) {
     drop(SqliteStore::open_with_tokenizer(path, TOK).unwrap());
     let raw = Connection::open(path).unwrap();
+    raw.execute_batch("DROP TABLE request_keys;").unwrap();
+    if version == 4 {
+        raw.execute_batch(
+            "INSERT INTO notes(title, body, created_at, updated_at, version, deleted_at) \
+             VALUES ('live', 'otter', 1, 1, 1, NULL);",
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO chunks(note_id, seq, start, end, text, embedding, text_hash) \
+             VALUES (last_insert_rowid(), 0, 0, 5, 'otter', x'0000803f', ?1)",
+            [Sha256::digest(b"otter").to_vec()],
+        )
+        .unwrap();
+        raw.pragma_update(None, "user_version", version).unwrap();
+        return;
+    }
     if raw
         .query_row("SELECT count(*) FROM pragma_table_info('chunks') WHERE name = 'text_hash'", [], |r| {
             r.get::<_, i64>(0)
@@ -131,22 +149,22 @@ fn rewind(path: &std::path::Path, version: u32) {
     raw.pragma_update(None, "user_version", version).unwrap();
 }
 
-/// Checks that databases at schema versions 0 through 3 upgrade to version 4 with correct data.
+/// Checks that databases at schema versions 0 through 4 upgrade to version 5 with correct data.
 ///
-/// For each starting version, builds the database with `rewind` (version 0 skips the rewind), reopens it through `SqliteStore` to run migrations, then checks on a raw connection: `user_version` is 4, every `text_hash` is the 32-byte SHA-256 of its chunk text, `embed_attempts` exists, no soft-deleted notes remain, the `walrus` note is purged from both the notes and FTS tables, the live `otter` note is searchable only when a row was seeded, and `integrity_check` returns `ok`.
+/// For each starting version, builds the database with `rewind` (version 0 skips the rewind), reopens it through `SqliteStore` to run migrations, then checks on a raw connection: `user_version` is 5, every `text_hash` is the 32-byte SHA-256 of its chunk text, `embed_attempts` exists, no soft-deleted notes remain, the `walrus` note is purged from both the notes and FTS tables, the live `otter` note is searchable only when a row was seeded, and `integrity_check` returns `ok`.
 ///
 /// # Panics
 /// * If any open, SQL statement, or assertion fails.
 #[test]
 fn upgrade_from_every_prior_version() {
-    for from in 0..=3u32 {
+    for from in 0..=4u32 {
         let path = db(&format!("upgrade{from}"));
         if from > 0 {
             rewind(&path, from);
         }
         drop(SqliteStore::open_with_tokenizer(&path, TOK).unwrap());
         let raw = Connection::open(&path).unwrap();
-        assert_eq!(count(&raw, "PRAGMA user_version"), 4, "from {from}");
+        assert_eq!(count(&raw, "PRAGMA user_version"), 5, "from {from}");
         assert_eq!(count(&raw, "SELECT count(*) FROM chunks WHERE length(text_hash) <> 32"), 0, "from {from}");
         let hashes: Vec<(String, Vec<u8>)> = raw
             .prepare("SELECT text, text_hash FROM chunks")
@@ -204,9 +222,9 @@ fn list_limit_validated_and_tags_batched() {
     assert!(page.items.iter().all(|n| n.tags == vec![Tag("a".into()), Tag("b".into())]));
 }
 
-/// Checks that the `write_note` and `edit_note` MCP tools reply with a receipt holding exactly `id`, `updated_at` and `version`, and that the edit bumps the version from 1 to 2.
+/// Checks that the `remember` and `edit_note` MCP tools reply with a receipt holding exactly `id`, `updated_at` and `version`, and that the edit bumps the version from 1 to 2.
 ///
-/// Serves a `MemoryServer` over one end of a `tokio::io::duplex` pipe, completes the MCP `initialize` handshake, then sends one `write_note` and one `edit_note` call, reading each reply before sending the next. Each receipt's JSON body is parsed and its sorted keys and `version` are asserted.
+/// Serves a `MemoryServer` over one end of a `tokio::io::duplex` pipe, completes the MCP `initialize` handshake, then sends one `remember` and one `edit_note` call, reading each reply before sending the next. Each receipt's JSON body is parsed and its sorted keys and `version` are asserted.
 ///
 /// # Panics
 /// * If a reply is missing, is not valid JSON, or has the wrong keys or version.
@@ -232,8 +250,8 @@ async fn write_and_edit_return_receipts() {
     cw.write_all(format!("{initialized}\n").as_bytes()).await.unwrap();
     // Sent one at a time: the server handles requests concurrently.
     let calls = [
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write_note","arguments":{"title":"t","body":"secret body"}}}"#,
-        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"edit_note","arguments":{"id":1,"expected_version":1,"append":"more"}}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"remember","arguments":{"title":"t","text":"secret body","request_key":"k"}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"edit_note","arguments":{"id":1,"expected_version":1,"replace_body":"more"}}}"#,
     ];
     for (call, version) in calls.into_iter().zip([1, 2]) {
         cw.write_all(format!("{call}\n").as_bytes()).await.unwrap();

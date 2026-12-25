@@ -5,17 +5,16 @@ use serde::Deserialize;
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-pub(super) struct WriteArgs {
-    /// Unique title (case-insensitive).
+pub(super) struct RememberArgs {
+    /// Note title (case-insensitive); an existing note with this title is appended to.
     pub(super) title: String,
-    /// Markdown body, at most 1 MiB (1,048,576 bytes).
-    pub(super) body: String,
-    /// Tags.
+    /// Markdown text to save; the note body stays at most 1 MiB (1,048,576 bytes).
+    pub(super) text: String,
+    /// New unique string per save (e.g. a UUID); resend it unchanged on retry so the text is not saved twice.
+    pub(super) request_key: String,
+    /// Tags to add; existing tags are kept.
     #[serde(default)]
     pub(super) tags: Vec<String>,
-    /// Replace the note that already has this title instead of failing.
-    #[serde(default)]
-    pub(super) overwrite: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -45,8 +44,6 @@ pub(super) struct EditArgs {
     pub(super) expected_version: i64,
     /// Operation: replace the whole body.
     pub(super) replace_body: Option<String>,
-    /// Operation: append text to the body.
-    pub(super) append: Option<String>,
     /// Operation: replace the content under a Markdown heading.
     pub(super) replace_section: Option<Section>,
     /// Operation: replace the tag set.

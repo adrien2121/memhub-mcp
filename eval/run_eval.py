@@ -91,9 +91,13 @@ def main():
     env = dict(os.environ, MEMHUB_MCP_DB_PATH=f"{tmp}/memory.db",
                MEMHUB_MCP_SOCKET_PATH=f"{tmp}/daemon.sock", MEMHUB_MCP_IDLE_EXIT_SECS="2")
     mcp = Mcp(args.binary, env)
-    id_to_cid = {}
-    for row in load_jsonl(DATA / "corpus.jsonl"):
-        out = mcp.tool("write_note", {"title": row["title"], "body": row["body"], "tags": row["tags"]})
+    id_to_cid, seen = {}, set()
+    for row in load_jsonl(DATA / "corpus.jsonl"):  # one note per row: remember appends to a taken title
+        title, rid = row["title"], str(row["id"])
+        if title.casefold() in seen:  # keep within the server's 200-character title limit
+            title = f"{title[:200 - len(rid) - 3]} [{rid}]"
+        seen.add(title.casefold())
+        out = mcp.tool("remember", {"title": title, "text": row["body"], "tags": row["tags"], "request_key": f"eval:{row['id']}"})
         id_to_cid[out["id"] if isinstance(out, dict) else out] = row["id"]
 
     deadline = time.monotonic() + 60

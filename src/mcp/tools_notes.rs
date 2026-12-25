@@ -1,4 +1,4 @@
-//! MCP note tools: write, read, edit, delete, list.
+//! MCP note tools: remember, read, edit, delete, list.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -6,7 +6,7 @@ use rmcp::{tool, tool_router};
 
 mod args;
 
-use args::{EditArgs, IdArgs, ListArgs, ReadArgs, WriteArgs};
+use args::{EditArgs, IdArgs, ListArgs, ReadArgs, RememberArgs};
 
 use super::server::{MemoryServer, Receipt, failure};
 use crate::domain::{Cursor, EditOp, ListQuery, NewNote, NoteId, Tag};
@@ -25,22 +25,22 @@ fn tags(raw: Vec<String>) -> Vec<Tag> {
 
 #[tool_router(router = notes_router, vis = "pub(crate)")]
 impl MemoryServer {
-    /// `write_note` tool: creates a note, or replaces the note with the same title when
-    /// `overwrite` is true, on a blocking worker.
+    /// `remember` tool: appends text to the note with the title, or creates it, with no version,
+    /// on a blocking worker; a repeated request key writes nothing.
     ///
     /// # Arguments
-    /// * `a` - Title, Markdown body, tags and the overwrite flag.
+    /// * `a` - Title, text, request key and tags to add.
     ///
     /// # Returns
     /// A JSON [`Receipt`] (`id`, `version`, `updated_at`), or an `isError` result with the note
-    /// service's error message (e.g. the title is taken without `overwrite`, invalid input).
+    /// service's error message (invalid input, body too large, storage failure).
     #[tool(
-        description = "Create a note. Returns {id, version, updated_at}. Fails with the existing id if the title is taken, unless overwrite is true."
+        description = "Save to memory: appends text on a new line to the note with this title, or creates the note. No version or prior read needed. Returns {id, version, updated_at}."
     )]
-    async fn write_note(&self, Parameters(a): Parameters<WriteArgs>) -> CallToolResult {
+    async fn remember(&self, Parameters(a): Parameters<RememberArgs>) -> CallToolResult {
         let notes = self.notes.clone();
-        let note = NewNote { title: a.title, body: a.body, tags: tags(a.tags) };
-        self.call(move || notes.write(note, a.overwrite).map(Receipt::from)).await
+        let note = NewNote { title: a.title, body: a.text, tags: tags(a.tags) };
+        self.call(move || notes.remember(&a.request_key, &note).map(Receipt::from)).await
     }
 
     /// `read_note` tool: fetches one note by id or by title (case-insensitive).
@@ -65,23 +65,22 @@ impl MemoryServer {
     ///
     /// # Arguments
     /// * `a` - Note id, the version the client last read, and exactly one operation
-    ///   (`replace_body`, `append`, `replace_section` or `set_tags`).
+    ///   (`replace_body`, `replace_section` or `set_tags`).
     ///
     /// # Returns
     /// A JSON [`Receipt`] for the new version, or an `isError` result if not exactly one
     /// operation is given, the version does not match, the note or heading is missing, or the
     /// edit is invalid.
     #[tool(
-        description = "Edit a note at expected_version with exactly one of replace_body, append, replace_section or set_tags. Returns {id, version, updated_at}."
+        description = "Rewrite a note at expected_version with exactly one of replace_body, replace_section or set_tags. To add text, use remember. Returns {id, version, updated_at}."
     )]
     async fn edit_note(&self, Parameters(a): Parameters<EditArgs>) -> CallToolResult {
-        let op = match (a.replace_body, a.append, a.replace_section, a.set_tags) {
-            (Some(body), None, None, None) => EditOp::ReplaceBody(body),
-            (None, Some(text), None, None) => EditOp::Append(text),
-            (None, None, Some(s), None) => EditOp::ReplaceSection { heading: s.heading, content: s.content },
-            (None, None, None, Some(t)) => EditOp::SetTags(tags(t)),
+        let op = match (a.replace_body, a.replace_section, a.set_tags) {
+            (Some(body), None, None) => EditOp::ReplaceBody(body),
+            (None, Some(s), None) => EditOp::ReplaceSection { heading: s.heading, content: s.content },
+            (None, None, Some(t)) => EditOp::SetTags(tags(t)),
             _ => {
-                let msg = "give exactly one of replace_body, append, replace_section or set_tags";
+                let msg = "give exactly one of replace_body, replace_section or set_tags";
                 return failure(Error::InvalidInput(msg.into()).to_string());
             }
         };

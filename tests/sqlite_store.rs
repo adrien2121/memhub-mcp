@@ -64,7 +64,7 @@ fn soft_delete_hidden_everywhere() {
     let s = SqliteStore::open_with_tokenizer(&db("delete"), "porter unicode61").unwrap();
     let n = s.create(&note("Gone", "zebra stripes", &["t"]), &[chunk("zebra")], false).unwrap();
     let pending = s.pending_chunks(memhub_mcp::domain::ChunkId(0), 10).unwrap();
-    assert!(s.set_embedding(pending[0].id, &[1.0, 2.0]).unwrap());
+    assert_eq!(s.set_embeddings(&[(pending[0].id, vec![1.0, 2.0])]).unwrap(), 1);
     s.delete(n.id).unwrap();
     assert!(s.read_by_id(n.id).unwrap().is_none());
     assert!(s.read_by_title("gone").unwrap().is_none());
@@ -161,12 +161,11 @@ fn stale_set_embedding_is_noop() {
     let n = s.create(&note("E", "one", &[]), &[chunk("one")], false).unwrap();
     let old = s.pending_chunks(memhub_mcp::domain::ChunkId(0), 10).unwrap()[0].id;
     s.edit(n.id, 1, "two", &[], &[chunk("two")]).unwrap();
-    assert!(!s.set_embedding(old, &[0.5]).unwrap());
     let new = s.pending_chunks(memhub_mcp::domain::ChunkId(0), 10).unwrap()[0].id;
-    assert!(s.set_embedding(new, &[0.5, -1.0]).unwrap());
-    assert!(!s.set_embedding(new, &[1.0, 0.0]).unwrap());
+    assert_eq!(s.set_embeddings(&[(old, vec![0.5]), (new, vec![0.5, -1.0])]).unwrap(), 1);
+    assert_eq!(s.set_embeddings(&[(new, vec![1.0, 0.0])]).unwrap(), 0);
     for bad in [[0.0, 0.0], [f32::NAN, 1.0], [f32::INFINITY, 0.0]] {
-        assert!(s.set_embedding(new, &bad).is_err(), "{bad:?}");
+        assert!(s.set_embeddings(&[(new, bad.to_vec())]).is_err(), "{bad:?}");
     }
     let mut got = Vec::new();
     s.for_each_embedding(&Default::default(), &mut |c, id, v| got.push((c, id, v.to_vec()))).unwrap();
@@ -179,7 +178,7 @@ fn tags_only_edit_keeps_embeddings() {
     let s = SqliteStore::open_with_tokenizer(&db("tags_only"), "porter unicode61").unwrap();
     let n = s.create(&note("T", "one", &[]), &[chunk("one")], false).unwrap();
     let id = s.pending_chunks(memhub_mcp::domain::ChunkId(0), 10).unwrap()[0].id;
-    assert!(s.set_embedding(id, &[0.5]).unwrap());
+    assert_eq!(s.set_embeddings(&[(id, vec![0.5])]).unwrap(), 1);
     s.edit(n.id, 1, "one", &[Tag("k".into())], &[]).unwrap();
     assert!(s.pending_chunks(memhub_mcp::domain::ChunkId(0), 10).unwrap().is_empty());
     let mut got = Vec::new();

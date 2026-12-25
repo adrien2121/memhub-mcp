@@ -170,7 +170,7 @@ fn concurrent_searches_under_a_low_fd_limit_all_succeed_with_bounded_resources()
     let body: String = (0..200).map(|i| format!("alpha word{} ", i % 97)).collect();
     for i in 0..300 {
         let note = format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"write_note","arguments":{{"title":"n{i}","body":"{body}"}}}}}}"#,
+            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"remember","arguments":{{"title":"n{i}","text":"{body}","request_key":"n{i}"}}}}}}"#,
             i + 1
         );
         w.write_all(format!("{note}\n").as_bytes())?;

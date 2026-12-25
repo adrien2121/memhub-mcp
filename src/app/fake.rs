@@ -2,12 +2,13 @@
 
 mod queue;
 mod records;
+mod remember;
 mod search;
 
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, MutexGuard};
 
-use crate::domain::{Chunk, Note};
+use crate::domain::{Chunk, Note, NoteId};
 use crate::error::{Error, Result};
 
 /// Notes kept in a vector; `chunks` is a pending-chunk queue tests fill directly, emptied as
@@ -16,6 +17,8 @@ use crate::error::{Error, Result};
 #[derive(Default)]
 pub struct FakeStore {
     notes: Mutex<Vec<Note>>,
+    /// Request keys seen by `remember`, with the note each one wrote.
+    keys: Mutex<Vec<(String, NoteId)>>,
     /// Last query passed to `fts_search`.
     pub last_query: Mutex<Option<String>>,
     /// Number of `fts_snippet` calls.

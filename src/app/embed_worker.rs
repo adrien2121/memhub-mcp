@@ -111,18 +111,18 @@ pub(crate) fn drain_until(
             charge(store, &mut streak)?;
             return Ok(done);
         }
+        let mut ready = Vec::with_capacity(batch.len());
+        let mut finished = false;
         for c in batch {
             cursor = c.id;
             if stop.load(Ordering::SeqCst) {
-                return Ok(done);
+                finished = true;
+                break;
             }
             match guarded(embedder, |e| embedding::embed(e, &c.text, Kind::Document)) {
                 Ok(vector) => {
                     charge(store, &mut streak)?;
-                    if store.set_embedding(c.id, &vector)? {
-                        done += 1;
-                        progress(done);
-                    }
+                    ready.push((c.id, vector));
                 }
                 Err(err) => {
                     streak.push(c.id);
@@ -130,12 +130,20 @@ pub(crate) fn drain_until(
                     if streak.len() >= OUTAGE_STREAK {
                         if guarded(embedder, |e| embedding::embed(e, PROBE_TEXT, Kind::Document)).is_err() {
                             tracing::warn!("embedder looks down; stopping this pass without charging attempts");
-                            return Ok(done);
+                            finished = true;
+                            break;
                         }
                         charge(store, &mut streak)?;
                     }
                 }
             }
+        }
+        if !ready.is_empty() {
+            done += store.set_embeddings(&ready)?; // one write transaction per batch
+            progress(done);
+        }
+        if finished {
+            return Ok(done);
         }
     }
 }

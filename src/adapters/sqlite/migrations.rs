@@ -54,4 +54,12 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     Step::Sql("DELETE FROM notes WHERE deleted_at IS NOT NULL;"),
     Step::Sql("ALTER TABLE chunks ADD COLUMN embed_attempts INTEGER NOT NULL DEFAULT 0;"),
     Step::Rust(add_text_hash),
+    Step::Sql(
+        r"
+CREATE TABLE request_keys(
+  key TEXT PRIMARY KEY,
+  note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE) WITHOUT ROWID;
+CREATE INDEX request_keys_note ON request_keys(note_id);
+",
+    ),
 ];

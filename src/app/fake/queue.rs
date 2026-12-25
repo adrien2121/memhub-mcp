@@ -80,21 +80,21 @@ impl EmbeddingQueue for FakeStore {
         Ok(0)
     }
 
-    /// Removes the chunk from the queue.
+    /// Removes the batch's chunks from the queue.
     ///
     /// # Arguments
-    /// * `chunk` - Embedded chunk; the vector is discarded.
+    /// * `batch` - Embedded chunks; the embeddings are discarded.
     ///
     /// # Returns
-    /// `true` if the chunk was queued, `false` as for a stale write.
+    /// How many were queued; the rest count as stale writes.
     ///
     /// # Errors
     /// * [`Error::Storage`] - The chunk mutex is poisoned.
-    fn set_embedding(&self, chunk: ChunkId, _: &[f32]) -> Result<bool> {
+    fn set_embeddings(&self, batch: &[(ChunkId, Vec<f32>)]) -> Result<usize> {
         let mut chunks = self.chunks.lock().map_err(|e| Error::Storage(e.to_string()))?;
         let before = chunks.len();
-        chunks.retain(|c| c.id != chunk);
-        Ok(chunks.len() < before)
+        chunks.retain(|c| !batch.iter().any(|(id, _)| *id == c.id));
+        Ok(before - chunks.len())
     }
 
     /// Reads the identity tests put in the public `identity` field.

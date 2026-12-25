@@ -34,13 +34,29 @@ pub struct NewNote {
     pub tags: Vec<Tag>,
 }
 
+/// The write a `remember` call resolved to, applied only if its request key is new.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Remember<'a> {
+    /// No live note has the title: create it.
+    Create(&'a NewNote),
+    /// The note exists: store the appended body and merged tags if it is still at `expected_version`.
+    Append {
+        /// Note to update.
+        id: NoteId,
+        /// Version the body was appended to.
+        expected_version: i64,
+        /// Existing body plus the new text.
+        body: &'a str,
+        /// Existing tags plus the new ones.
+        tags: &'a [Tag],
+    },
+}
+
 /// One edit applied to an existing note.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EditOp {
     /// Replace the whole body.
     ReplaceBody(String),
-    /// Append text to the end of the body.
-    Append(String),
     /// Replace the content under a Markdown heading.
     ReplaceSection {
         /// Heading text, without the leading `#`s.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Decision 3 gate on BEIR test splits: exact tier vs turbovec tier (forced by MEMHUB_MCP_EXACT_MAX_CHUNKS) on a temp
-DB loaded through write_note. Recall@10 of the tier's fused top-10 vs exact's, nDCG@10 and paired_bootstrap.py; the
+DB loaded through remember. Recall@10 of the tier's fused top-10 vs exact's, nDCG@10 and paired_bootstrap.py; the
 pair is then rerun with the keyword index emptied, so that recall is of the vector list alone. Stdlib only."""
 import argparse, json, math, os, re, sqlite3, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
@@ -50,7 +50,7 @@ def load_corpus(mcp, corpus):  # one note per doc; title cut to MAX_TITLE, doc i
         if title.casefold() in seen:
             title = f"{title[:MAX_TITLE - len(doc['_id']) - 3]} [{doc['_id']}]"
         seen.add(title.casefold())
-        out = mcp.tool("write_note", {"title": title, "body": doc["text"]})
+        out = mcp.tool("remember", {"title": title, "text": doc["text"], "request_key": f"beir:{doc['_id']}"})
         ids[out["id"] if isinstance(out, dict) else out] = doc["_id"]
     return ids
 

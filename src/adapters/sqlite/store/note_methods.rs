@@ -1,7 +1,7 @@
 //! `NoteRecords` impl: note create, read, edit, delete, list and rechunk.
 
 use super::super::{SqliteStore, chunks, list, notes, tier};
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Tag};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Remember, Tag};
 use crate::error::{Error, Result};
 use crate::ports::store::NoteRecords;
 
@@ -24,6 +24,13 @@ impl NoteRecords for SqliteStore {
     /// * [`Error::Storage`] - the writer or vector-tier lock is poisoned, or SQLite fails.
     fn create(&self, note: &NewNote, chunks: &[NewChunk], overwrite: bool) -> Result<Note> {
         self.write(|tx| notes::create(tx, note, chunks, overwrite), |_, (note, gone)| self.forget(&gone).map(|()| note))
+    }
+
+    /// Runs [`notes::remember`] in one `IMMEDIATE` write transaction, then drops embeddings of
+    /// deleted chunks from the vector tier. Errors as [`notes::remember`], plus
+    /// [`Error::Storage`] for a poisoned writer or vector-tier lock.
+    fn remember(&self, key: &str, write: Remember<'_>, chunks: &[NewChunk]) -> Result<Note> {
+        self.write(|tx| notes::remember(tx, key, write, chunks), |_, (note, gone)| self.forget(&gone).map(|()| note))
     }
 
     /// Reads a live (not soft-deleted) note by id on a pooled read connection.
