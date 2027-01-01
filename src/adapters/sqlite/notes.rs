@@ -9,7 +9,7 @@ use crate::error::Result;
 
 mod write;
 
-pub use write::{create, delete};
+pub use write::{create, delete, remember};
 
 /// Columns selected by [`from_row`].
 pub(crate) const COLUMNS: &str = "id, title, body, created_at, updated_at, version";

@@ -23,6 +23,8 @@ pub fn configure(conn: &Connection) -> rusqlite::Result<()> {
     conn.busy_timeout(Duration::from_millis(5000))?;
     conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
     conn.query_row(&format!("PRAGMA journal_size_limit={WAL_SIZE_LIMIT}"), [], |_| Ok(()))?;
+    // WAL + NORMAL: commits skip the fsync; a power loss or OS crash can drop the last commits, never corrupt.
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")
 }
 

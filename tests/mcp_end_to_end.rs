@@ -149,9 +149,9 @@ fn receipt_keys(reply: &Value) -> Vec<String> {
 async fn mcp_stack_end_to_end() {
     let mut c = Client::start().await;
 
-    let w = c.call(1, "write_note", json!({"title":"t","body":"hello"})).await;
+    let w = c.call(1, "remember", json!({"title":"t","text":"hello","request_key":"k1"})).await;
     assert_eq!(receipt_keys(&w), ["id", "updated_at", "version"], "{w}");
-    let e = c.call(2, "edit_note", json!({"id":1,"expected_version":1,"append":" more"})).await;
+    let e = c.call(2, "edit_note", json!({"id":1,"expected_version":1,"replace_body":"hello more"})).await;
     assert_eq!(receipt_keys(&e), ["id", "updated_at", "version"], "{e}");
 
     let result = c.call(3, "search_notes", json!({"query":"hello"})).await;
@@ -166,20 +166,20 @@ async fn mcp_stack_end_to_end() {
     let tools = discovery["result"]["tools"].as_array().expect("tool array");
     assert!(tools.iter().any(|tool| tool["name"] == "search_notes"));
     assert!(!tools.iter().any(|tool| tool["name"] == "list_notes"));
-    let write = tools.iter().find(|t| t["name"] == "write_note").unwrap();
-    assert_eq!(write["inputSchema"]["properties"]["body"]["maxLength"], 150);
+    let write = tools.iter().find(|t| t["name"] == "remember").unwrap();
+    assert_eq!(write["inputSchema"]["properties"]["text"]["maxLength"], 150);
     let removed = c.call(201, "list_notes", json!({})).await;
     assert_eq!(removed["error"]["code"], -32602, "{removed}");
 
     let huge = "a".repeat(MAX_BODY + 1);
-    let over = c.call(202, "write_note", json!({"title":"huge","body":huge})).await;
+    let over = c.call(202, "remember", json!({"title":"huge","text":huge,"request_key":"huge"})).await;
     assert!(is_error(&over), "oversized body accepted");
 
     assert!(text(&over).contains("150") && text(&over).contains("split"), "{over}");
 
     // Duplicate while the first write is still in flight.
     let slow = "word ".repeat(MAX_BODY / 5 - 1);
-    let first = json!({"jsonrpc":"2.0","id":300,"method":"tools/call","params":{"name":"write_note","arguments":{"title":"slow","body":slow}}});
+    let first = json!({"jsonrpc":"2.0","id":300,"method":"tools/call","params":{"name":"remember","arguments":{"title":"slow","text":slow,"request_key":"slow"}}});
     c.w.write_all(format!("{first}\n{first}\n").as_bytes()).await.unwrap();
     let (a, b) = (c.next().await, c.next().await);
     let dup = [&a, &b].into_iter().find(|r| r.get("error").is_some()).expect("no error for duplicate id");
@@ -195,15 +195,20 @@ async fn mcp_stack_end_to_end() {
 async fn worst_case_escaped_body_gets_reply() {
     let mut c = Client::start().await;
     let fits = "\u{1}".repeat(MAX_BODY);
-    let ok = tokio::time::timeout(Duration::from_secs(60), c.call(1, "write_note", json!({"title":"esc","body":fits})))
-        .await
-        .expect("no reply to a MAX_BODY request");
+    let ok = tokio::time::timeout(
+        Duration::from_secs(60),
+        c.call(1, "remember", json!({"title":"esc","text":fits,"request_key":"esc"})),
+    )
+    .await
+    .expect("no reply to a MAX_BODY request");
     assert!(!is_error(&ok), "{ok}");
     // Even an escaped legacy-size request reaches the body validator.
     let over = "\u{1}".repeat(1_048_577);
-    let err =
-        tokio::time::timeout(Duration::from_secs(60), c.call(2, "write_note", json!({"title":"esc2","body":over})))
-            .await
-            .expect("no reply to an oversized request");
+    let err = tokio::time::timeout(
+        Duration::from_secs(60),
+        c.call(2, "remember", json!({"title":"esc2","text":over,"request_key":"esc2"})),
+    )
+    .await
+    .expect("no reply to an oversized request");
     assert!(is_error(&err) && text(&err).contains("over the"), "{err}");
 }

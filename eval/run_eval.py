@@ -95,8 +95,13 @@ def main():
     id_to_cid = seed_corpus(env, corpus) if legacy else {}
     mcp = Mcp(args.binary, env)
     if not legacy:
+        seen = set()
         for row in corpus:
-            out = mcp.tool("write_note", {"title": row["title"], "body": row["body"]})
+            title, rid = row["title"], str(row["id"])
+            if title.casefold() in seen:
+                title = f"{title[:200 - len(rid) - 3]} [{rid}]"
+            seen.add(title.casefold())
+            out = mcp.tool("remember", {"title": title, "text": row["body"], "request_key": f"eval:{row['id']}"})
             id_to_cid[out["id"]] = row["id"]
 
     deadline = time.monotonic() + 60

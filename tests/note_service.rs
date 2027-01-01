@@ -105,6 +105,52 @@ fn setup(name: &str) -> Result<(NoteService, Note)> {
     Ok((svc, created))
 }
 
+/// Checks `remember` against a real store: a new title is created; a second save appends on a new line,
+/// bumps the version; resending a request key writes nothing; a blank key is rejected.
+///
+/// # Errors
+/// * Propagates setup and remember errors.
+///
+/// # Panics
+/// Panics on any mismatch.
+#[test]
+fn remember_creates_appends_and_dedupes_keys() -> Result<()> {
+    let (svc, _) = setup("remember")?;
+    let save = |key: &str, text: &str| svc.remember(key, &NewNote { title: "R".into(), body: text.into() });
+    let first = save("k1", "one")?;
+    assert_eq!((first.body.as_str(), first.version), ("one", 1));
+    let second = save("k2", "two")?;
+    assert_eq!((second.id, second.body.as_str(), second.version), (first.id, "one\ntwo", 2));
+    let retried = save("k2", "two")?;
+    assert_eq!((retried.body.as_str(), retried.version), ("one\ntwo", 2), "a resent key appends nothing");
+    let replayed_create = save("k1", "one")?;
+    assert_eq!(replayed_create.body, "one\ntwo");
+    assert_eq!(svc.read_id(first.id)?.body, "one\ntwo");
+    assert!(matches!(save(" ", "x"), Err(Error::InvalidInput(_))));
+    let big = svc.remember("k3", &NewNote { title: "R".into(), body: "x".repeat(MAX_BODY) });
+    assert!(matches!(big, Err(Error::TooLarge(_))));
+    Ok(())
+}
+
+/// Checks that a request key stops deduplicating once its note is deleted, so the key can create a new note.
+///
+/// # Errors
+/// * Propagates setup, remember and delete errors.
+///
+/// # Panics
+/// Panics on any mismatch.
+#[test]
+fn remember_key_is_freed_by_delete() -> Result<()> {
+    let (svc, _) = setup("remember_delete")?;
+    let note = NewNote { title: "D".into(), body: "x".into() };
+    let first = svc.remember("k", &note)?;
+    svc.delete(first.id)?;
+    let again = svc.remember("k", &note)?;
+    assert_ne!(again.id, first.id);
+    assert_eq!(svc.read_title("D")?.body, "x");
+    Ok(())
+}
+
 /// Applies each edit op in turn (replace section, append, replace body) and checks the body and version after each step.
 ///
 /// Asserts the exact body strings and that the final version is 4.
@@ -138,9 +184,9 @@ fn edit_errors() -> Result<()> {
     let (svc, n) = setup("edit_errors")?;
     let missing = EditOp::ReplaceSection { heading: "Z".into(), content: "x".into() };
     assert!(matches!(svc.edit(n.id, 1, missing), Err(Error::InvalidInput(_))));
-    let stale = svc.edit(n.id, 9, EditOp::Append("x".into()));
+    let stale = svc.edit(n.id, 9, EditOp::ReplaceBody("x".into()));
     assert!(matches!(stale, Err(Error::VersionMismatch { expected: 9, actual: 1 })));
-    assert!(matches!(svc.edit(NoteId(99), 1, EditOp::Append("x".into())), Err(Error::NotFound)));
+    assert!(matches!(svc.edit(NoteId(99), 1, EditOp::ReplaceBody("x".into())), Err(Error::NotFound)));
     Ok(())
 }
 
@@ -200,7 +246,6 @@ fn rejects_bodies_over_the_size_cap() -> Result<()> {
     assert!(too_big(svc.write(big, false)));
     assert!(matches!(svc.read_title("Big"), Err(Error::NotFound)));
     assert!(too_big(svc.edit(n.id, 1, EditOp::ReplaceBody("x".repeat(MAX_BODY + 1)))));
-    assert!(too_big(svc.edit(n.id, 1, EditOp::Append("x".repeat(MAX_BODY)))));
     let section = EditOp::ReplaceSection { heading: "A".into(), content: "x".repeat(MAX_BODY) };
     assert!(too_big(svc.edit(n.id, 1, section)));
     assert_eq!(svc.read_id(n.id)?.version, 1, "rejected edits leave the note untouched");

@@ -6,15 +6,14 @@ use serde::Deserialize;
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(deny_unknown_fields)]
-pub(super) struct WriteArgs {
-    /// Unique title (case-insensitive).
+pub(super) struct RememberArgs {
+    /// Note title (case-insensitive); an existing note with this title is appended to.
     pub(super) title: String,
-    /// One self-contained fact including caveats, at most 150 Unicode characters. Split longer notes.
+    /// Markdown text to save; the note body stays at most 150 Unicode characters.
     #[schemars(length(max = 150))]
-    pub(super) body: String,
-    /// Replace the note that already has this title instead of failing.
-    #[serde(default)]
-    pub(super) overwrite: bool,
+    pub(super) text: String,
+    /// New unique string per save (e.g. a UUID); resend it unchanged on retry so the text is not saved twice.
+    pub(super) request_key: String,
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -128,7 +128,7 @@ fn embed_pending(s: &SqliteStore, vector: &mut dyn FnMut() -> Vec<f32>) {
             return;
         }
         for c in pending {
-            assert!(s.set_embedding(c.id, &vector()).unwrap());
+            assert_eq!(s.set_embeddings(&[(c.id, vector())]).unwrap(), 1);
         }
     }
 }

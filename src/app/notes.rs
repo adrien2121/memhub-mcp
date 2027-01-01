@@ -11,6 +11,7 @@ use crate::ports::embedder::{SharedEmbedder, Tokenizer};
 use crate::ports::store::NoteStore;
 
 mod access;
+mod remember;
 
 /// Validates input and applies edits on top of a [`NoteStore`].
 pub struct NoteService {

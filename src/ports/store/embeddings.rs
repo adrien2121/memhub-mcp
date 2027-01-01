@@ -59,18 +59,20 @@ pub trait EmbeddingQueue {
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
     fn chunk_count(&self) -> Result<usize>;
 
-    /// Stores a chunk's embedding if the chunk still exists and has none yet.
+    /// Stores a batch of embeddings in one write, each only if its chunk still exists and has none
+    /// yet; stale entries are dropped. A bad vector or failed write stores none of them; an error
+    /// after commit (updating search state) leaves the stored rows in place.
     ///
     /// # Arguments
-    /// * `chunk` - Chunk the vector belongs to.
-    /// * `vector` - The normalised embedding.
+    /// * `batch` - Chunks with their normalised embeddings.
     ///
     /// # Returns
-    /// `false` if the chunk was replaced or already embedded (a stale write that is dropped).
+    /// How many were stored.
     ///
     /// # Errors
+    /// * [`crate::error::Error::InvalidInput`] - A vector is non-finite or all zeros.
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
-    fn set_embedding(&self, chunk: ChunkId, vector: &[f32]) -> Result<bool>;
+    fn set_embeddings(&self, batch: &[(ChunkId, Vec<f32>)]) -> Result<usize>;
 
     /// Reads the identity of the embedder the stored vectors were made with.
     ///

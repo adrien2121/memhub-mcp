@@ -57,10 +57,22 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     Step::Rust(add_text_hash),
     Step::Rust(add_note_links),
     Step::Rust(retire_tags),
+    Step::Sql(
+        r"
+CREATE TABLE IF NOT EXISTS request_keys(
+  key TEXT PRIMARY KEY,
+  note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS request_keys_note ON request_keys(note_id);
+",
+    ),
 ];
 
 /// Preserve legacy rows and their foreign key until their notes are deleted.
 fn retire_tags(conn: &Connection) -> rusqlite::Result<()> {
+    // Main schema 5 created request keys while the graph branch created links.
+    if !conn.table_exists(None, "note_links")? {
+        add_note_links(conn)?;
+    }
     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM note_tags)", [], |row| row.get::<_, bool>(0))? {
         conn.execute_batch("DROP TABLE note_tags")?;
     }

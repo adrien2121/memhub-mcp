@@ -1,7 +1,7 @@
 //! [`NoteRecords`] for [`FakeStore`]: note CRUD over the in-memory vector; chunks are ignored.
 
 use super::FakeStore;
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Remember};
 use crate::error::{Error, Result};
 use crate::ports::store::NoteRecords;
 
@@ -35,6 +35,10 @@ impl NoteRecords for FakeStore {
             Note { id, title: note.title.clone(), body: note.body.clone(), created_at: 0, updated_at: 0, version: 1 };
         notes.push(stored.clone());
         Ok(stored)
+    }
+
+    fn remember(&self, key: &str, write: Remember<'_>, chunks: &[NewChunk]) -> Result<Note> {
+        self.remember_once(key, write, chunks)
     }
 
     /// Finds a note by id.

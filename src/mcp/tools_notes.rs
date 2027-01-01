@@ -1,4 +1,4 @@
-//! MCP note tools: write, read, edit, delete.
+//! MCP note tools: remember, read, edit, delete.
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
@@ -6,7 +6,7 @@ use rmcp::{tool, tool_router};
 
 mod args;
 
-use args::{EditArgs, IdArgs, ReadArgs, WriteArgs};
+use args::{EditArgs, IdArgs, ReadArgs, RememberArgs};
 
 use super::server::{MemoryServer, Receipt, failure};
 use crate::domain::{EditOp, NewNote, NoteId};
@@ -14,22 +14,22 @@ use crate::error::Error;
 
 #[tool_router(router = notes_router, vis = "pub(crate)")]
 impl MemoryServer {
-    /// `write_note` tool: creates a note, or replaces the note with the same title when
-    /// `overwrite` is true, on a blocking worker.
+    /// `remember` tool: appends text to the note with the title, or creates it, with no version,
+    /// on a blocking worker; a repeated request key writes nothing.
     ///
     /// # Arguments
-    /// * `a` - Title, Markdown body and the overwrite flag.
+    /// * `a` - Title, text, request key.
     ///
     /// # Returns
     /// A JSON [`Receipt`] (`id`, `version`, `updated_at`), or an `isError` result with the note
-    /// service's error message (e.g. the title is taken without `overwrite`, invalid input).
+    /// service's error message (invalid input, body too large, storage failure).
     #[tool(
-        description = "Save one self-contained fact including caveats. Split longer material into notes of at most 150 Unicode characters per body. Returns {id, version, updated_at}. Fails with the existing id if the title is taken, unless overwrite is true."
+        description = "Save to memory: appends text on a new line to the note with this title, or creates the note. Keep each resulting note within 150 Unicode characters, including caveats. Returns {id, version, updated_at}."
     )]
-    async fn write_note(&self, Parameters(a): Parameters<WriteArgs>) -> CallToolResult {
+    async fn remember(&self, Parameters(a): Parameters<RememberArgs>) -> CallToolResult {
         let notes = self.notes.clone();
-        let note = NewNote { title: a.title, body: a.body };
-        self.call(move || notes.write(note, a.overwrite).map(Receipt::from)).await
+        let note = NewNote { title: a.title, body: a.text };
+        self.call(move || notes.remember(&a.request_key, &note).map(Receipt::from)).await
     }
 
     /// `read_note` tool: fetches one note by id or by title (case-insensitive).

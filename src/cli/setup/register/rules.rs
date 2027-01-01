@@ -7,8 +7,8 @@ use super::json::with_suffix;
 
 /// Rule telling an AI tool when to use memhub-mcp.
 pub(crate) const RULE: &str = "Use the memhub-mcp tools as your long-term memory. Before starting a task, \
-search notes for related past work. After solving a problem, making a decision or learning a fact, save a \
-note. Edit an existing note instead of writing a duplicate.";
+search notes for related past work. After solving a problem, making a decision or learning a fact, save it \
+with `remember`: reuse a note's title to add to it, and send a new `request_key` for each save.";
 
 /// Marks the start of the managed block.
 const START: &str = "<!-- memhub-mcp:start -->";

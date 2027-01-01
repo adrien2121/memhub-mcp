@@ -14,7 +14,7 @@ fn embed_one(s: &SqliteStore, i: usize) -> ChunkId {
     let chunk = s.pending_chunks(ChunkId(0), 1).unwrap()[0].id;
     let mut v = vec![0.1_f32; 8];
     v[i % 8] = 1.0;
-    assert!(s.set_embedding(chunk, &v).expect("committed write must not error"));
+    assert_eq!(s.set_embeddings(&[(chunk, v)]).expect("committed write must not error"), 1);
     chunk
 }
 

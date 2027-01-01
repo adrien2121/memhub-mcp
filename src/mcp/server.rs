@@ -15,7 +15,7 @@ use crate::app::search::SearchService;
 use crate::domain::{Note, NoteId};
 use crate::error::Result;
 
-/// What `write_note` and `edit_note` return: enough to chain the next edit, without echoing the body.
+/// What `remember` and `edit_note` return: enough to chain the next edit, without echoing the body.
 #[derive(Serialize)]
 pub(crate) struct Receipt {
     id: NoteId,
