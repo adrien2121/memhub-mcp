@@ -23,5 +23,5 @@ jobs:
       # skipped above for lack of a model, then run against it.
       - run: cargo run -q --release -- setup
       - run: cargo run -q --release -- setup
-      - run: cargo test -q --lib ort
-      - run: cargo test -q --test semantic_recall
+      - run: cargo test -q --release --lib ort
+      - run: cargo test -q --release --test semantic_recall
