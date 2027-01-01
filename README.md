@@ -39,6 +39,18 @@ Claude Code, Codex, Gemini CLI, Cursor, omp, Copilot CLI, Claude Desktop and VS 
 "use your notes" rule to their instruction files. Safe to re-run; changed files are backed
 up as `.bak`. Flags: `memhub-mcp setup --help`.
 
+## Upgrade
+
+Run `memhub-mcp upgrade` from version 0.2.1 onward. Older versions need the
+installer above once. The command checks GitHub for a newer stable version,
+verifies the archive SHA-256 against GitHub's release metadata, and checks the
+binary version before stopping the daemon. macOS and Linux need tar with xz support.
+
+The upgrade briefly disconnects clients. It snapshots the configured database,
+replaces the executable and restarts the daemon. It removes its own backup only
+after checking the daemon version, SQLite integrity and note count. If verification fails,
+the backup path is printed for manual recovery. Existing backups are untouched.
+
 ## Manual setup
 
 Any MCP client works: run `memhub-mcp` (stdio, no arguments). Add this entry to the
@@ -72,7 +84,7 @@ prior read or version. Resending the same `request_key` does not save twice. `se
 
 ## Commands
 
-`setup` · `import <dir>` · `backup <path>` · `reembed` · `daemon`
+`setup` · `upgrade` · `import <dir>` · `backup <path>` · `reembed` · `daemon`
 
 All clients share one background daemon and one database.
 

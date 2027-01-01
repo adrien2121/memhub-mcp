@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use memhub_mcp::config::Config;
 use memhub_mcp::{
-    cli::{backup, import, reembed, setup},
+    cli::{backup, import, reembed, setup, upgrade},
     daemon, relay,
 };
 use tracing_subscriber::EnvFilter;
@@ -25,6 +25,8 @@ struct Cli {
 enum Command {
     /// Run the shared daemon on the Unix socket.
     Daemon,
+    /// Install the newest stable GitHub release and verify the restarted daemon.
+    Upgrade,
     /// Relay stdio to the daemon, starting it if needed (default).
     Relay,
     /// Re-chunk and re-embed every note with the configured model.
@@ -82,6 +84,7 @@ fn main() -> ExitCode {
                 runtime.shutdown_background();
                 result
             }
+            Command::Upgrade => upgrade::run(&config),
             Command::Reembed => reembed::run(&config),
             Command::Import { dir } => import::run(&config, &dir),
             Command::Backup { path } => backup::run(&config, &path),

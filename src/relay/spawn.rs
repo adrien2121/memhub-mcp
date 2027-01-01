@@ -28,7 +28,7 @@ pub(super) const START_POLL: Duration = Duration::from_millis(25);
 /// # Errors
 /// * [`Error::Io`] - Still unreachable at the deadline; keeps the last error's kind and says to
 ///   run `memhub-mcp daemon` to see why.
-pub(super) async fn wait_for_daemon(socket: &Path, timeout: Duration) -> Result<Stream> {
+pub(crate) async fn wait_for_daemon(socket: &Path, timeout: Duration) -> Result<Stream> {
     let deadline = Instant::now() + timeout;
     loop {
         tokio::time::sleep(START_POLL).await;
@@ -59,7 +59,12 @@ pub(super) async fn wait_for_daemon(socket: &Path, timeout: Duration) -> Result<
 /// # Errors
 /// * [`Error::Io`] - The current executable path cannot be resolved or the process cannot be spawned.
 pub(super) fn spawn_daemon() -> Result<()> {
-    let mut cmd = Command::new(std::env::current_exe()?);
+    launch(&std::env::current_exe()?)
+}
+
+/// Starts the installed executable even after the upgrade process has replaced itself.
+pub(crate) fn launch(exe: &Path) -> Result<()> {
+    let mut cmd = Command::new(exe);
     cmd.arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     detach(&mut cmd);
     cmd.spawn()?;

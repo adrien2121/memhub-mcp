@@ -65,6 +65,7 @@ pub async fn run(config: Config) -> Result<()> {
         };
         let accepted = accept::accept_with_backoff(&mut backoff, || listener.accept());
         match idle::next_event(accepted, changed, &mut shutdown, idle_wait, armed).await {
+            idle::Event::Conn(_) if crate::cli::upgrade::stopping(&config) => break,
             idle::Event::Conn(stream) => serve(server.clone(), stream, clients.clone()),
             idle::Event::Changed if *count.borrow() == 0 => checkpoint(&config).await,
             idle::Event::Changed => {}

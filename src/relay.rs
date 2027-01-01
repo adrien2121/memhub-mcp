@@ -14,7 +14,7 @@ use crate::ipc;
 mod drain;
 #[cfg(any(windows, test))]
 mod pending;
-mod spawn;
+pub(crate) mod spawn;
 #[cfg(test)]
 mod tests;
 

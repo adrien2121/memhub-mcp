@@ -55,7 +55,7 @@ pub(super) fn root_certs(cert_file: Option<&OsStr>) -> Result<RootCerts> {
 /// * [`Error::Io`] - `SSL_CERT_FILE` is unusable (see [`root_certs`]), the request failed,
 ///   returned an error status, or the body exceeded the limit; the message is prefixed with
 ///   `url`.
-pub(super) fn download(url: &str) -> Result<Vec<u8>> {
+pub(crate) fn download(url: &str) -> Result<Vec<u8>> {
     let roots = root_certs(std::env::var_os("SSL_CERT_FILE").as_deref())?;
     let agent =
         ureq::Agent::config_builder().tls_config(TlsConfig::builder().root_certs(roots).build()).build().new_agent();
@@ -80,7 +80,7 @@ pub(super) fn download(url: &str) -> Result<Vec<u8>> {
 /// # Errors
 /// * [`Error::Io`] - The archive is corrupt or unreadable.
 /// * [`Error::InvalidInput`] - No entry named `member` exists.
-pub(super) fn extract(url: &str, archive: &[u8], member: &str) -> Result<Vec<u8>> {
+pub(crate) fn extract(url: &str, archive: &[u8], member: &str) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     if url.ends_with(".tgz") {
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));

@@ -22,7 +22,7 @@ mod tests;
 mod verify;
 
 use assets::{Asset, MODEL, ORT, TOKENIZER};
-use fetch::{download, extract};
+pub(super) use fetch::{download, extract};
 use verify::{check, sha256};
 
 /// Largest accepted download, in bytes (256 MiB).
