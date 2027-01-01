@@ -14,7 +14,7 @@ pub(super) struct Bge {
 impl Bge {
     pub(super) fn load(onnx: &Path, threads: usize) -> Result<Self> {
         // RTen resolves external tensors beside the graph. Pin the file before verifying it.
-        let mut temp = tempfile::Builder::new();
+        let temp = &mut tempfile::Builder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
