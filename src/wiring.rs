@@ -30,8 +30,8 @@ pub fn store(config: &Config) -> Result<Arc<dyn NoteStore>> {
     if let Some(dir) = config.db_path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let store = SqliteStore::open_with_tokenizer(&config.db_path, config.fts_tokenizer.as_sql())?;
-    Ok(Arc::new(store.with_exact_max_chunks(config.exact_max_chunks)?))
+    let store = SqliteStore::open_configured(&config.db_path, config.fts_tokenizer.as_sql(), config.exact_max_chunks)?;
+    Ok(Arc::new(store))
 }
 
 /// Loads the configured ONNX embedding model and tokenizer, wrapped for sharing across threads.
@@ -90,7 +90,7 @@ pub fn build(config: &Config) -> Result<(MemoryServer, Option<Drainer>)> {
     let wake = drainer.as_ref().map(Drainer::wake);
     let server = MemoryServer::new(
         Arc::new(NoteService::new(Arc::clone(&store), embedder.clone(), wake.clone())),
-        Arc::new(SearchService::new(Arc::clone(&store), embedder.clone())),
+        Arc::new(SearchService::new(Arc::clone(&store), embedder.clone()).with_graph_weight(config.graph_weight)),
         Arc::new(ReembedService::new(store, embedder, wake)),
     );
     Ok((server, drainer))

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use memhub_mcp::adapters::sqlite::SqliteStore;
-use memhub_mcp::domain::{NewChunk, NewNote, NoteId, SearchFilter, Tag};
+use memhub_mcp::domain::{NewChunk, NewNote, NoteId, SearchFilter};
 use memhub_mcp::ports::store::{NoteRecords, NoteSearch};
 
 const DB_ENV: &str = "MEMHUB_MCP_CRASH_DB";
@@ -26,7 +26,7 @@ fn crash_child() {
     for i in 0..=u64::MAX {
         let body = format!("crashword body number {i}");
         let chunk = NewChunk { seq: 0, start: 0, end: body.len(), text: body.clone() };
-        let note = NewNote { title: format!("c{i}"), body, tags: vec![Tag("crash".into())] };
+        let note = NewNote { title: format!("c{i}"), body };
         let n = store.create(&note, &[chunk], false).unwrap();
         println!("COMMITTED {}", n.id.0);
     }

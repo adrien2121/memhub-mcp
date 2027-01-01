@@ -39,7 +39,7 @@ enum Command {
         /// Destination; must not exist.
         path: PathBuf,
     },
-    /// Download the default model and onnxruntime, then connect memhub-mcp to your AI tools.
+    /// Download the default model and any required runtime, then connect memhub-mcp to your AI tools.
     Setup {
         /// Use this path for a client instead of its default: `<client>=<path>`. The path is the
         /// CLI for claude-code/codex, else the config file. Clients: claude-code, codex, gemini,
@@ -73,10 +73,10 @@ fn main() -> ExitCode {
         .init();
     let cli = Cli::parse();
     let result = Config::load().and_then(|config| {
-        let runtime = tokio::runtime::Runtime::new()?;
         match cli.command.unwrap_or(Command::Relay) {
-            Command::Daemon => runtime.block_on(daemon::run(config)),
+            Command::Daemon => tokio::runtime::Runtime::new()?.block_on(daemon::run(config)),
             Command::Relay => {
+                let runtime = tokio::runtime::Runtime::new()?;
                 // The stdin read sits on a blocking thread that may never return; don't wait for it.
                 let result = runtime.block_on(relay::run(config));
                 runtime.shutdown_background();

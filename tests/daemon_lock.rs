@@ -47,6 +47,7 @@ fn config(dir: &Path) -> Config {
         exact_max_chunks: 10_000,
         idle_exit_secs: Some(0),
         fts_tokenizer: FtsTokenizer::Porter,
+        graph_weight: 0.2,
     }
 }
 

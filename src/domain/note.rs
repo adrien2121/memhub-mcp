@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ChunkId, NoteId, Tag};
+use super::{ChunkId, NoteId};
 
 /// A stored, live note.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -13,8 +13,6 @@ pub struct Note {
     pub title: String,
     /// Markdown body.
     pub body: String,
-    /// Tags, sorted.
-    pub tags: Vec<Tag>,
     /// Creation time, Unix seconds.
     pub created_at: i64,
     /// Last update time, Unix seconds.
@@ -30,8 +28,6 @@ pub struct NewNote {
     pub title: String,
     /// Markdown body.
     pub body: String,
-    /// Tags.
-    pub tags: Vec<Tag>,
 }
 
 /// One edit applied to an existing note.
@@ -48,8 +44,6 @@ pub enum EditOp {
         /// New section content.
         content: String,
     },
-    /// Replace the tag set.
-    SetTags(Vec<Tag>),
 }
 
 /// A chunk span computed by the app, before it is stored.

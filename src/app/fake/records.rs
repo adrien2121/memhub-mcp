@@ -1,7 +1,7 @@
 //! [`NoteRecords`] for [`FakeStore`]: note CRUD over the in-memory vector; chunks are ignored.
 
 use super::FakeStore;
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Tag};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page};
 use crate::error::{Error, Result};
 use crate::ports::store::NoteRecords;
 
@@ -11,7 +11,7 @@ impl NoteRecords for FakeStore {
     /// the old note first.
     ///
     /// # Arguments
-    /// * `note` - Title, body and tags to store.
+    /// * `note` - Title, body to store.
     /// * `_` - Chunks (ignored).
     /// * `overwrite` - Replace a note with the same title instead of failing.
     ///
@@ -31,15 +31,8 @@ impl NoteRecords for FakeStore {
             notes.remove(pos);
         }
         let id = NoteId(notes.iter().map(|n| n.id.0).max().unwrap_or(0) + 1);
-        let stored = Note {
-            id,
-            title: note.title.clone(),
-            body: note.body.clone(),
-            tags: note.tags.clone(),
-            created_at: 0,
-            updated_at: 0,
-            version: 1,
-        };
+        let stored =
+            Note { id, title: note.title.clone(), body: note.body.clone(), created_at: 0, updated_at: 0, version: 1 };
         notes.push(stored.clone());
         Ok(stored)
     }
@@ -55,6 +48,7 @@ impl NoteRecords for FakeStore {
     /// # Errors
     /// * [`Error::Storage`] - The note mutex is poisoned.
     fn read_by_id(&self, id: NoteId) -> Result<Option<Note>> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(self.lock()?.iter().find(|n| n.id == id).cloned())
     }
 
@@ -73,14 +67,13 @@ impl NoteRecords for FakeStore {
         Ok(self.lock()?.iter().find(|n| n.title.to_lowercase() == lower).cloned())
     }
 
-    /// Replaces body and tags and bumps the version, if the version still equals `expected`;
+    /// Replaces body and bumps the version, if the version still equals `expected`;
     /// chunks are ignored and timestamps stay 0.
     ///
     /// # Arguments
     /// * `id` - Note to edit.
     /// * `expected` - Version the caller last read.
     /// * `body` - New body.
-    /// * `tags` - New tags.
     /// * `_` - Chunks (ignored).
     ///
     /// # Returns
@@ -90,14 +83,13 @@ impl NoteRecords for FakeStore {
     /// * [`Error::NotFound`] - No note has `id`.
     /// * [`Error::VersionMismatch`] - The stored version differs from `expected`.
     /// * [`Error::Storage`] - The note mutex is poisoned.
-    fn edit(&self, id: NoteId, expected: i64, body: &str, tags: &[Tag], _: &[NewChunk]) -> Result<Note> {
+    fn edit(&self, id: NoteId, expected: i64, body: &str, _: &[NewChunk]) -> Result<Note> {
         let mut notes = self.lock()?;
         let note = notes.iter_mut().find(|n| n.id == id).ok_or(Error::NotFound)?;
         if note.version != expected {
             return Err(Error::VersionMismatch { expected, actual: note.version });
         }
         note.body = body.to_owned();
-        note.tags = tags.to_vec();
         note.version += 1;
         Ok(note.clone())
     }
@@ -117,10 +109,10 @@ impl NoteRecords for FakeStore {
         Ok(())
     }
 
-    /// Lists notes in insertion order, filtered by tag only; never paginates.
+    /// Lists notes in insertion order, never paginates.
     ///
     /// # Arguments
-    /// * `query` - Only `tag` and `limit` are honoured.
+    /// * `query` - Only `limit` is honoured.
     ///
     /// # Returns
     /// Up to `limit` notes and no next cursor.
@@ -129,8 +121,7 @@ impl NoteRecords for FakeStore {
     /// * [`Error::Storage`] - The note mutex is poisoned.
     fn list(&self, query: &ListQuery) -> Result<Page<Note>> {
         let notes = self.lock()?;
-        let items = notes.iter().filter(|n| query.tag.as_ref().is_none_or(|t| n.tags.contains(t)));
-        Ok(Page { items: items.take(query.limit).cloned().collect(), next_cursor: None })
+        Ok(Page { items: notes.iter().take(query.limit).cloned().collect(), next_cursor: None })
     }
 
     /// Does nothing: the fake keeps no chunks.

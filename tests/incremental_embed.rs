@@ -1,4 +1,4 @@
-//! Edits re-embed only new or changed chunks; tags-only edits keep every vector.
+//! Edits re-embed only new or changed chunks; empty append edits keep every vector.
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 mod common;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use memhub_mcp::adapters::sqlite::SqliteStore;
 use memhub_mcp::app::notes::NoteService;
-use memhub_mcp::domain::{EditOp, NewChunk, NewNote, NoteId, SearchFilter, Tag};
+use memhub_mcp::domain::{EditOp, NewChunk, NewNote, NoteId, SearchFilter};
 use memhub_mcp::ports::embedder::{Kind, SharedEmbedder};
 use memhub_mcp::ports::store::{EmbeddingQueue, NoteRecords, NoteSearch, NoteStore};
 
@@ -61,7 +61,7 @@ fn drain(store: &SqliteStore, embedder: &SharedEmbedder) -> usize {
     }
 }
 
-/// Builds a [`NewNote`] tagged "a".
+/// Builds a [`NewNote`] from the given title and body.
 ///
 /// # Arguments
 /// * `title` - Note title.
@@ -70,7 +70,7 @@ fn drain(store: &SqliteStore, embedder: &SharedEmbedder) -> usize {
 /// # Returns
 /// The note to create.
 fn note(title: &str, body: &str) -> NewNote {
-    NewNote { title: title.into(), body: body.into(), tags: vec![Tag("a".into())] }
+    NewNote { title: title.into(), body: body.into() }
 }
 
 /// Builds distinct filler words "w{i} " for each `i` in `range` (one token each).
@@ -124,27 +124,30 @@ fn append_to_three_chunk_note_queues_one_chunk() {
 #[test]
 fn append_to_big_note_queues_constant_chunks() {
     let store = open("append_big", usize::MAX);
-    let (embedder, _) = common::embedder("m", 64);
-    let svc = NoteService::new(Arc::clone(&store) as Arc<dyn NoteStore>, Some(Arc::clone(&embedder)), None);
+    // Seed a legacy note directly to exercise incremental storage beyond the service limit.
+    let tokenizer = common::FakeTokenizer { max_tokens: 64 };
     let mut body = String::new();
     let mut i = 0;
     while body.len() < 1_040_000 {
         body.push_str(&format!("w{i} "));
         i += 1;
     }
-    let n = svc.write(note("big", &body), false).unwrap();
+    let chunks = memhub_mcp::app::chunk::split(&body, &tokenizer).unwrap();
+    let n = store.create(&note("big", &body), &chunks, false).unwrap();
     let total = store.pending_count().unwrap();
     assert!(total > 1000, "{total}");
     // Cheap fixed vectors: this test counts queued chunks, not search quality.
     for c in store.pending_chunks(memhub_mcp::domain::ChunkId(0), total).unwrap() {
         store.set_embedding(c.id, &[1.0, 0.0]).unwrap();
     }
-    svc.edit(n.id, n.version, EditOp::Append("tail words here ".into())).unwrap();
+    body.push_str("tail words here ");
+    let chunks = memhub_mcp::app::chunk::split(&body, &tokenizer).unwrap();
+    store.edit(n.id, n.version, &body, &chunks).unwrap();
     let queued = store.pending_count().unwrap();
     assert!(queued <= 2, "append queued {queued} of {total} chunks");
 }
 
-/// Shared body for the tags-only edit tests: in a four-note store, changing one note's tags, and then
+/// Shared body for the empty append edit tests: in a four-note store, appending nothing, and then
 /// replacing its body with identical text, queues no chunk, keeps the chunk count and keeps the note
 /// findable by vector search.
 ///
@@ -154,7 +157,7 @@ fn append_to_big_note_queues_constant_chunks() {
 ///
 /// # Panics
 /// Panics if any assertion or store call fails.
-fn tag_edit_keeps_vectors(exact_max: usize, name: &str) {
+fn empty_append_keeps_vectors(exact_max: usize, name: &str) {
     let store = open(name, exact_max);
     let (embedder, _) = common::embedder("m", 8);
     let svc = NoteService::new(Arc::clone(&store) as Arc<dyn NoteStore>, Some(Arc::clone(&embedder)), None);
@@ -167,9 +170,8 @@ fn tag_edit_keeps_vectors(exact_max: usize, name: &str) {
     let chunks = store.chunk_count().unwrap();
     let target = &ids[2];
     assert!(found(&store, &embedder, "zebra2 stripes2", target.id));
-    let edited = svc.edit(target.id, target.version, EditOp::SetTags(vec![Tag("b".into())])).unwrap();
-    assert_eq!(edited.tags, vec![Tag("b".into())]);
-    assert_eq!(store.pending_count().unwrap(), 0, "tags-only edit queues nothing");
+    let edited = svc.edit(target.id, target.version, EditOp::Append(String::new())).unwrap();
+    assert_eq!(store.pending_count().unwrap(), 0, "empty append edit queues nothing");
     assert_eq!(store.chunk_count().unwrap(), chunks);
     assert!(found(&store, &embedder, "zebra2 stripes2", target.id), "exact_max {exact_max}");
     // Same body via replace: still nothing to re-embed or forget.
@@ -179,17 +181,17 @@ fn tag_edit_keeps_vectors(exact_max: usize, name: &str) {
     assert!(found(&store, &embedder, "zebra2 stripes2", target.id), "exact_max {exact_max}");
 }
 
-/// Proves tags-only and same-body edits keep vectors when searches use the exact vector scan.
+/// Proves empty append and same-body edits keep vectors when searches use the exact vector scan.
 #[test]
-fn tags_only_edit_keeps_vectors_exact_tier() {
-    tag_edit_keeps_vectors(usize::MAX, "tags_exact");
+fn empty_append_edit_keeps_vectors_exact_tier() {
+    empty_append_keeps_vectors(usize::MAX, "append_exact");
 }
 
-/// Proves tags-only and same-body edits keep vectors when the fast approximate vector tier is used
+/// Proves empty append and same-body edits keep vectors when the fast approximate vector tier is used
 /// (exact threshold 2 chunks).
 #[test]
-fn tags_only_edit_keeps_vectors_fast_tier() {
-    tag_edit_keeps_vectors(2, "tags_fast");
+fn empty_append_edit_keeps_vectors_fast_tier() {
+    empty_append_keeps_vectors(2, "append_fast");
 }
 
 /// Proves that when an edit keeps one of two chunks with identical text, the embedded row is kept:
@@ -201,6 +203,6 @@ fn duplicate_text_keeps_the_embedded_row() {
     let n = store.create(&note("d", "dup dup"), &[c(0, 0), c(1, 4)], false).unwrap();
     let pending = store.pending_chunks(memhub_mcp::domain::ChunkId(0), 8).unwrap();
     store.set_embedding(pending[1].id, &[1.0, 0.0]).unwrap();
-    store.edit(n.id, n.version, "dup", &[], &[c(0, 0)]).unwrap();
+    store.edit(n.id, n.version, "dup", &[c(0, 0)]).unwrap();
     assert_eq!((store.pending_count().unwrap(), store.chunk_count().unwrap()), (0, 1));
 }

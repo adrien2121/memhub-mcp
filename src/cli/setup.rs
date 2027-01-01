@@ -1,4 +1,4 @@
-//! `setup`: downloads the default embedding model and onnxruntime, pinned by SHA-256, then
+//! `setup`: downloads the default embedding model and, when needed, onnxruntime, pinned by SHA-256, then
 //! connects memhub-mcp to the user's AI tools (menu on a terminal, defaults otherwise).
 
 use std::fs;
@@ -81,6 +81,9 @@ fn install_assets(config: &Config) -> Result<()> {
     if cfg.model_dir == defaults.model_dir {
         for (asset, file) in [(&MODEL, "model.onnx"), (&TOKENIZER, "tokenizer.json")] {
             install(asset, &cfg.model_dir.join(file))?;
+        }
+        if cfg.pooling == crate::config::Pooling::Cls {
+            return Ok(());
         }
     } else {
         eprintln!("custom model_dir, left untouched: {}", cfg.model_dir.display());

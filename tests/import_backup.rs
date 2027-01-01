@@ -4,7 +4,7 @@ mod common;
 use memhub_mcp::adapters::sqlite::SqliteStore;
 use memhub_mcp::app::notes::NoteService;
 use memhub_mcp::cli::{backup, import};
-use memhub_mcp::domain::{ListQuery, Tag};
+use memhub_mcp::domain::ListQuery;
 use memhub_mcp::error::Result;
 use memhub_mcp::ports::store::{EmbeddingQueue, NoteStore};
 
@@ -28,11 +28,11 @@ fn count(store: &dyn NoteStore) -> Result<usize> {
 }
 
 /// Proves Markdown import and backup end to end: two basic-memory files import with front matter
-/// turned into tags (`type:`, `permalink:`, `folder:`) and bodies stripped of front matter, a
+/// removed from the bodies, a
 /// duplicate title and an oversized body are skipped, chunks stay pending, and `backup` copies the
 /// database (same note count) but refuses to overwrite an existing file.
 #[test]
-fn import_counts_titles_tags_body_then_backup() -> Result<()> {
+fn import_counts_titles_body_then_backup() -> Result<()> {
     let store = common::store("import")?;
     let root = std::env::temp_dir().join(format!("memhub-mcp_import_src_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -40,21 +40,22 @@ fn import_counts_titles_tags_body_then_backup() -> Result<()> {
     std::fs::write(root.join("alpha.md"), ALPHA)?;
     std::fs::write(root.join("sub/deep/beta.md"), BETA)?;
     std::fs::write(root.join("zz-dup.md"), DUP)?;
-    std::fs::write(root.join("huge.md"), "x".repeat(memhub_mcp::domain::MAX_BODY + 1))?;
+    std::fs::write(root.join("huge.md"), "x".repeat(1_048_577))?;
+    std::fs::write(root.join("long.md"), "🦀".repeat(151))?;
+    std::fs::write(root.join("fits.md"), format!("---\ntitle: Fits\n---\n{}", "🦀".repeat(150)))?;
     let (embedder, _) = common::embedder("fake", 64);
     let service = NoteService::new(store.clone(), Some(embedder), None);
 
     let report = import::import(&service, &root)?;
-    assert_eq!(report, import::Report { imported: 2, skipped: 2, failed: 0 }, "duplicate and oversized skipped");
+    assert_eq!(report, import::Report { imported: 3, skipped: 3, failed: 0 }, "duplicate and oversized skipped");
     assert!(service.read_title("huge").is_err());
 
+    assert!(service.read_title("long").is_err());
+    assert_eq!(service.read_title("Fits")?.body, "🦀".repeat(150));
     let alpha = service.read_title("Alpha")?;
     assert_eq!(alpha.body, "# Alpha\n\nSee [[Beta]].\n");
-    let want = ["one", "permalink:main/alpha", "two", "type:note"];
-    assert_eq!(alpha.tags, want.map(|t| Tag(t.into())).to_vec());
     let beta = service.read_title("Beta")?;
     assert_eq!(beta.body, "## Beta\nbody\n");
-    assert!(beta.tags.contains(&Tag("folder:sub/deep".into())));
     assert!(store.pending_count()? > 0, "chunks wait for the drainer");
 
     let dest = root.join("copy.db");
@@ -62,7 +63,7 @@ fn import_counts_titles_tags_body_then_backup() -> Result<()> {
     assert!(backup::backup(&store_path("import"), &dest).is_err(), "refuses an existing path");
     let copy = SqliteStore::open_with_tokenizer(&dest, "porter unicode61")?;
     assert_eq!(count(&copy)?, count(store.as_ref())?);
-    assert_eq!(count(&copy)?, 2);
+    assert_eq!(count(&copy)?, 3);
     Ok(())
 }
 
@@ -77,17 +78,16 @@ fn store_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("memhub-mcp_{name}_{}", std::process::id())).join("m.db")
 }
 
-/// Regression: CRLF files keep their frontmatter (title, tags) and lose it from the body.
+/// Regression: CRLF files keep their frontmatter (title) and lose it from the body.
 #[test]
 fn crlf_frontmatter_is_parsed() {
     let text = "---\r\ntitle: Gamma\r\ntags: [a, b]\r\n---\r\n\r\nbody\r\n";
-    let note = memhub_mcp::adapters::markdown::parse(text, "stem", None);
+    let note = memhub_mcp::adapters::markdown::parse(text, "stem");
     assert_eq!(note.title, "Gamma");
-    assert_eq!(note.tags, [Tag("a".into()), Tag("b".into())]);
     assert_eq!(note.body, "body\r\n");
 }
 
-/// Parses `text` with stem `stem` and no folder.
+/// Parses `text` with fallback title `stem`.
 ///
 /// # Arguments
 /// * `text` - File contents.
@@ -95,7 +95,7 @@ fn crlf_frontmatter_is_parsed() {
 /// # Returns
 /// The parsed note.
 fn parse(text: &str) -> memhub_mcp::domain::NewNote {
-    memhub_mcp::adapters::markdown::parse(text, "stem", None)
+    memhub_mcp::adapters::markdown::parse(text, "stem")
 }
 
 /// Regression: a leading `---` thematic break that is not frontmatter keeps the whole text.
@@ -114,7 +114,6 @@ fn thematic_break_is_not_frontmatter() {
 fn bom_frontmatter_is_parsed() {
     let note = parse("\u{feff}---\ntitle: Bom\ntags: [x]\n---\nbody\n");
     assert_eq!((note.title.as_str(), note.body.as_str()), ("Bom", "body\n"));
-    assert_eq!(note.tags, [Tag("x".into())]);
 }
 
 /// Regression: fence lines may carry trailing spaces.
@@ -124,11 +123,11 @@ fn padded_fences_are_recognized() {
     assert_eq!((note.title.as_str(), note.body.as_str()), ("T", "body\n"));
 }
 
-/// Regression: quoted inline tags keep their commas.
+/// Regression: ignored frontmatter metadata stays out of the body.
 #[test]
-fn quoted_tags_keep_commas() {
+fn ignores_quoted_metadata() {
     let note = parse("---\ntitle: T\ntags: [\"a,b\", c]\n---\nbody\n");
-    assert_eq!(note.tags, [Tag("a,b".into()), Tag("c".into())]);
+    assert_eq!((note.title.as_str(), note.body.as_str()), ("T", "body\n"));
 }
 
 /// Creates a fresh import root named after `name` under the temp dir.

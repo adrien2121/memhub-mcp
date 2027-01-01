@@ -1,10 +1,11 @@
-//! Versioned note edits: body, tags and the chunk rows they imply.
+//! Versioned note edits: body and the chunk rows they imply.
 
 use rusqlite::{Connection, params};
 
-use super::notes::{by_id, set_tags};
+use super::links;
+use super::notes::by_id;
 use super::{chunks, now, storage};
-use crate::domain::{ChunkId, NewChunk, Note, NoteId, Tag};
+use crate::domain::{ChunkId, NewChunk, Note, NoteId};
 use crate::error::{Error, Result};
 
 /// Loads live note `id` and applies a versioned edit to it via `update`. Call it inside the
@@ -15,7 +16,6 @@ use crate::error::{Error, Result};
 /// * `id` - the note to edit.
 /// * `expected` - the version the caller last read.
 /// * `body` - the new body.
-/// * `tags` - the new tag set.
 /// * `chunks` - the new body's chunks; used only if the body changed.
 ///
 /// # Returns
@@ -31,24 +31,23 @@ pub fn edit(
     id: NoteId,
     expected: i64,
     body: &str,
-    tags: &[Tag],
     chunks: &[NewChunk],
 ) -> Result<(Note, Vec<ChunkId>)> {
     let current = by_id(conn, id)?.ok_or(Error::NotFound)?;
-    update(conn, current, expected, body, tags, chunks)
+    update(conn, current, expected, None, body, chunks)
 }
 
 /// Applies a versioned edit to an already loaded `current` note and builds the result without
 /// reading the row back. The version always goes up by one; if the body changed, chunks are
-/// replaced (unchanged texts keep their embeddings) and `updated_at` is set to now, while a
-/// tags-only edit keeps `updated_at`. Tags are always replaced.
+/// and wikilinks are replaced (unchanged texts keep their embeddings) and `updated_at` is set to now, while a
+/// same-body edit keeps `updated_at`.
 ///
 /// # Arguments
 /// * `conn` - the write transaction's connection.
 /// * `current` - the note as stored; consumed and returned updated.
+/// * `title` - new title casing on overwrite, only when changed.
 /// * `expected` - the version the caller last read.
 /// * `body` - the new body.
-/// * `tags` - the new tag set; returned sorted and deduplicated.
 /// * `chunks` - the new body's chunks; used only if the body changed.
 ///
 /// # Returns
@@ -62,8 +61,8 @@ pub(crate) fn update(
     conn: &Connection,
     mut current: Note,
     expected: i64,
+    title: Option<&str>,
     body: &str,
-    tags: &[Tag],
     chunks: &[NewChunk],
 ) -> Result<(Note, Vec<ChunkId>)> {
     if current.version != expected {
@@ -71,23 +70,32 @@ pub(crate) fn update(
     }
     let id = current.id;
     let mut gone = Vec::new();
-    if current.body == body {
-        conn.execute("UPDATE notes SET version = version + 1 WHERE id = ?1", params![id.0]).map_err(storage)?;
-    } else {
-        let t = now();
-        conn.execute(
+    // SQLite fires UPDATE OF triggers even for identical values. Touch indexed columns only when changed.
+    let changed_at = (current.body != body).then(now);
+    match (title, changed_at) {
+        (None, None) => conn.execute("UPDATE notes SET version = version + 1 WHERE id = ?1", [id.0]),
+        (Some(name), None) => {
+            conn.execute("UPDATE notes SET title = ?2, version = version + 1 WHERE id = ?1", params![id.0, name])
+        }
+        (None, Some(t)) => conn.execute(
             "UPDATE notes SET body = ?2, updated_at = ?3, version = version + 1 WHERE id = ?1",
             params![id.0, body, t],
-        )
-        .map_err(storage)?;
+        ),
+        (Some(name), Some(t)) => conn.execute(
+            "UPDATE notes SET title = ?2, body = ?3, updated_at = ?4, version = version + 1 WHERE id = ?1",
+            params![id.0, name, body, t],
+        ),
+    }
+    .map_err(storage)?;
+    if let Some(name) = title {
+        name.clone_into(&mut current.title);
+    }
+    if let Some(t) = changed_at {
         gone = chunks::replace(conn, id, chunks)?;
+        links::set_links(conn, id, body)?;
         body.clone_into(&mut current.body);
         current.updated_at = t;
     }
-    set_tags(conn, id, tags)?;
     current.version += 1;
-    current.tags = tags.to_vec();
-    current.tags.sort();
-    current.tags.dedup();
     Ok((current, gone))
 }

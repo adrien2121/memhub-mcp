@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+mod command;
 #[cfg(test)]
 mod copilot_tests;
-mod command;
 mod json;
 #[cfg(test)]
 mod override_tests;

@@ -4,6 +4,7 @@ mod chunk_sync;
 pub mod chunks;
 mod embed_status;
 pub mod fts;
+mod links;
 pub mod list;
 pub mod meta;
 mod migrations;

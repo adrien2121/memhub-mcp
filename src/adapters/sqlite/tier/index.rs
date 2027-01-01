@@ -117,20 +117,23 @@ pub(super) fn visit_live(
     ids: &[ChunkId],
     visit: &mut dyn FnMut(ChunkId, NoteId, &[f32]),
 ) -> Result<()> {
+    let ids = serde_json::to_string(ids).map_err(|e| Error::Storage(e.to_string()))?;
     let mut stmt = conn
         .prepare_cached(
-            "SELECT c.note_id, c.embedding FROM chunks c JOIN notes n ON n.id = c.note_id \
-             WHERE c.id = ?1 AND c.embedding IS NOT NULL AND n.deleted_at IS NULL",
+            "SELECT c.id, c.note_id, c.embedding FROM json_each(?1) j JOIN chunks c ON c.id = j.value \
+             JOIN notes n ON n.id = c.note_id WHERE c.embedding IS NOT NULL AND n.deleted_at IS NULL ORDER BY j.key",
         )
         .map_err(storage)?;
+    let mut rows = stmt.query([ids]).map_err(storage)?;
     let mut buf = Vec::new();
-    for &id in ids {
-        let mut rows = stmt.query([id.0]).map_err(storage)?;
-        if let Some(r) = rows.next().map_err(storage)? {
-            let note = NoteId(r.get(0).map_err(storage)?);
-            chunks::decode(r.get_ref(1).map_err(storage)?, id, &mut buf)?;
-            visit(id, note, &buf);
-        }
+    while let Some(r) = rows.next().map_err(storage)? {
+        let id = ChunkId(r.get(0).map_err(storage)?);
+        let note = NoteId(r.get(1).map_err(storage)?);
+        chunks::decode(r.get_ref(2).map_err(storage)?, id, &mut buf)?;
+        visit(id, note, &buf);
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

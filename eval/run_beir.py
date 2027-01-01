@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Decision 3 gate on BEIR test splits: exact tier vs turbovec tier (forced by MEMHUB_MCP_EXACT_MAX_CHUNKS) on a temp
-DB loaded through write_note. Recall@10 of the tier's fused top-10 vs exact's, nDCG@10 and paired_bootstrap.py; the
+DB seeded with legacy documents. Recall@10 of the tier's fused top-10 vs exact's, nDCG@10 and paired_bootstrap.py; the
 pair is then rerun with the keyword index emptied, so that recall is of the vector list alone. Stdlib only."""
 import argparse, json, math, os, re, sqlite3, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
 
-from run_eval import ROOT, Mcp, load_jsonl
+from run_eval import ROOT, Mcp, load_jsonl, seed_corpus
 
 URL = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/{}.zip"
 K, GATE_RECALL, MARGIN, MAX_TITLE, EMBED_TIMEOUT = 10, 0.98, 0.01, 200, 3600
@@ -43,16 +43,15 @@ def start_daemon(binary, env, log):  # the socket appears once the vector tier i
     return p
 
 
-def load_corpus(mcp, corpus):  # one note per doc; title cut to MAX_TITLE, doc id appended when taken
-    ids, seen = {}, set()
+def load_corpus(env, corpus):  # one note per doc; title cut to MAX_TITLE, doc id appended when taken
+    rows, seen = [], set()
     for doc in corpus:
         title = (doc["title"].strip() or doc["_id"])[:MAX_TITLE]
         if title.casefold() in seen:
             title = f"{title[:MAX_TITLE - len(doc['_id']) - 3]} [{doc['_id']}]"
         seen.add(title.casefold())
-        out = mcp.tool("write_note", {"title": title, "body": doc["text"]})
-        ids[out["id"] if isinstance(out, dict) else out] = doc["_id"]
-    return ids
+        rows.append(dict(id=doc["_id"], title=title, body=doc["text"]))
+    return seed_corpus(env, rows)
 
 
 def wait_embedded(mcp):
@@ -82,9 +81,10 @@ def ndcg(ranked, rel):  # linear gain, as pytrec_eval (BEIR) computes it
 def run_dataset(args, name, sha):  # every mode over one dataset; the summary row is appended to summary.jsonl
     corpus, queries, qrels = read_split(fetch(Path(args.data), name))
     tmp = Path(tempfile.mkdtemp(prefix=f"memhub_mcp_beir_{name}_"))
-    db_path, ids, runs = tmp / "memory.db", None, {}
+    db_path, runs = tmp / "memory.db", {}
     base = dict(os.environ, MEMHUB_MCP_DB_PATH=str(db_path),
                 MEMHUB_MCP_SOCKET_PATH=str(tmp / "daemon.sock"), MEMHUB_MCP_IDLE_EXIT_SECS="60")
+    ids = load_corpus(base, corpus)
     for mode, tier, _ in MODES:
         if mode == "exact_vec":  # no keyword hits from here on, so the fused order is the vector order
             sqlite3.connect(db_path, isolation_level=None).execute("INSERT INTO notes_fts(notes_fts) VALUES ('delete-all')")
@@ -92,7 +92,6 @@ def run_dataset(args, name, sha):  # every mode over one dataset; the summary ro
         with open(tmp / f"daemon-{mode}.log", "w") as log:
             daemon = start_daemon(args.binary, env, log)
             mcp = Mcp(args.binary, env)
-            ids = ids or load_corpus(mcp, corpus)
             wait_embedded(mcp)
             with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as db:
                 chunks = db.execute("SELECT count(*) FROM chunks WHERE embedding IS NOT NULL").fetchone()[0]

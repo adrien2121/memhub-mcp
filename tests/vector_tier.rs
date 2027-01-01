@@ -105,7 +105,7 @@ fn fill(
     let chunks: Vec<NewChunk> = (0..per_note).map(|seq| NewChunk { seq, start: 0, end: 1, text: "x".into() }).collect();
     let ids = (0..notes)
         .map(|i| {
-            let note = NewNote { title: format!("{prefix}{i}"), body: "x".into(), tags: vec![] };
+            let note = NewNote { title: format!("{prefix}{i}"), body: "x".into() };
             s.create(&note, &chunks, false).unwrap().id
         })
         .collect();
@@ -195,7 +195,7 @@ fn deleted_or_edited_chunks_are_never_returned() {
 
     let (old_chunk, edited) = hits(&s)[0];
     let version = s.read_by_id(edited).unwrap().unwrap().version;
-    s.edit(edited, version, "y", &[], &[NewChunk { seq: 0, start: 0, end: 1, text: "y".into() }]).unwrap();
+    s.edit(edited, version, "y", &[NewChunk { seq: 0, start: 0, end: 1, text: "y".into() }]).unwrap();
     assert!(hits(&s).iter().all(|&(_, n)| n != edited), "unembedded edit returned");
     embed_pending(&s, &mut || q.clone());
     let after = hits(&s);
@@ -228,4 +228,20 @@ fn indexed_recall_at_10_meets_floor() {
     }
     let recall = f64::from(u32::try_from(found).unwrap()) / f64::from(u32::try_from(queries * 10).unwrap());
     assert!(recall >= 0.98, "recall@10 {recall}");
+}
+
+/// Partitioning must preserve the first tied chunk and the note-id order at every cutoff.
+#[test]
+fn nearest_cutoffs_match_full_order() {
+    use memhub_mcp::app::nearest::nearest;
+    // Given more than a page of notes, each with two equal-scoring chunks.
+    let s = open(&db("cutoffs"), usize::MAX);
+    let ids = fill(&s, "tie", 123, 2, &mut || vec![1.0, 0.0]);
+    let expected: Vec<_> = ids.iter().enumerate().map(|(i, id)| (*id, 1.0, ChunkId(2 * i as i64 + 1))).collect();
+    for depth in [0, 1, 100, 122, 123, 124] {
+        // When selecting a prefix of the tied notes.
+        let hits = nearest(&s, &SearchFilter::default(), &[1.0, 0.0], depth).unwrap();
+        // Then the original first chunk wins and note IDs break ties.
+        assert_eq!(hits, expected[..depth.min(ids.len())]);
+    }
 }

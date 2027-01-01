@@ -16,20 +16,18 @@ use rmcp::transport::async_rw::AsyncRwTransport;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use crate::domain::MAX_BODY;
-
 /// Requests one session may have in flight before its input is no longer read.
 pub const MAX_OUTSTANDING: usize = 32;
 
 /// Room for everything in a request line besides the body: the JSON-RPC envelope, tool name,
-/// title (at most 200 chars, 1.2 KB escaped), tags and edit-op fields. 64 KiB leaves slack for a
-/// body slightly over [`MAX_BODY`] to still reach the size check and get its error reply.
+/// title (at most 200 chars, 1.2 KB escaped) and edit-op fields. 64 KiB leaves slack for a
+/// body over the note limit to still reach the size check and get its error reply.
 const ENVELOPE: usize = 64 * 1024;
 
 /// Longest accepted input line; longer lines are dropped unanswered (they carry no readable id).
-/// Covers a [`MAX_BODY`] body at JSON's worst-case escaping (6 bytes per `\u00XX` char), so every
+/// Preserves the legacy 1 MiB input budget at JSON's worst-case escaping (6 bytes per `\u00XX` char), so every
 /// in-limit request gets a reply.
-pub const MAX_LINE: usize = MAX_BODY * 6 + ENVELOPE;
+pub const MAX_LINE: usize = 1_048_576 * 6 + ENVELOPE;
 
 /// One share of a request's slot; the permit frees when every share is dropped.
 #[derive(Clone)]

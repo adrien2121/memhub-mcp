@@ -75,7 +75,7 @@ fn setup(name: &str, vector: Vec<f32>) -> Result<(Arc<dyn NoteStore>, SharedEmbe
     let e: SharedEmbedder = Arc::new(Mutex::new(Box::new(Fixed(vector))));
     embed_worker::adopt_if_fresh(store.as_ref(), &e)?;
     let notes = NoteService::new(Arc::clone(&store), Some(Arc::clone(&e)), None);
-    notes.write(NewNote { title: "t".into(), body: "zebra".into(), tags: Vec::new() }, false)?;
+    notes.write(NewNote { title: "t".into(), body: "zebra".into() }, false)?;
     Ok((store, e))
 }
 

@@ -4,7 +4,7 @@ use rusqlite::{Connection, params};
 
 use super::notes::{COLUMNS, from_row};
 use super::storage;
-use crate::domain::{Cursor, ListQuery, Note, Page, Tag};
+use crate::domain::{Cursor, ListQuery, Note, Page};
 use crate::error::{Error, Result};
 
 /// Encodes the keyset position of `n` as an opaque `"<updated_at>.<id>"` page cursor.
@@ -38,11 +38,11 @@ fn decode(c: &Cursor) -> Result<(i64, i64)> {
 pub const MAX_LIMIT: usize = 100;
 
 /// Lists one page of live (not soft-deleted) notes, newest `updated_at` first (ties by id
-/// descending), with their tags; read-only. Fetches one extra row to know whether more remain.
+/// descending); read-only. Fetches one extra row to know whether more remain.
 ///
 /// # Arguments
 /// * `conn` - open database connection.
-/// * `q` - optional tag, `updated_at` range (after inclusive, before exclusive), cursor from a
+/// * `q` - optional `updated_at` range (after inclusive, before exclusive), cursor from a
 ///   previous page, and page size; a `limit` above [`MAX_LIMIT`] is capped to it.
 ///
 /// # Returns
@@ -59,16 +59,14 @@ pub fn list(conn: &Connection, q: &ListQuery) -> Result<Page<Note>> {
     let page = q.limit.min(MAX_LIMIT);
     let sql = format!(
         "SELECT {COLUMNS} FROM notes n WHERE deleted_at IS NULL \
-         AND (?1 IS NULL OR EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?1)) \
-         AND (?2 IS NULL OR updated_at >= ?2) AND (?3 IS NULL OR updated_at < ?3) \
-         AND (?4 IS NULL OR (updated_at, id) < (?4, ?5)) \
-         ORDER BY updated_at DESC, id DESC LIMIT ?6"
+         AND (?1 IS NULL OR updated_at >= ?1) AND (?2 IS NULL OR updated_at < ?2) \
+         AND (?3 IS NULL OR (updated_at, id) < (?3, ?4)) \
+         ORDER BY updated_at DESC, id DESC LIMIT ?5"
     );
     let mut stmt = conn.prepare_cached(&sql).map_err(storage)?;
     let mut items: Vec<Note> = stmt
         .query_map(
             params![
-                q.tag.as_ref().map(|t| &t.0),
                 q.updated_after,
                 q.updated_before,
                 after.map(|a| a.0),
@@ -86,34 +84,5 @@ pub fn list(conn: &Connection, q: &ListQuery) -> Result<Page<Note>> {
     } else {
         None
     };
-    attach_all_tags(conn, &mut items)?;
     Ok(Page { items, next_cursor })
-}
-
-/// Fills the tags (sorted) of every note in `items` with one query over all their ids.
-///
-/// # Arguments
-/// * `conn` - open database connection.
-/// * `items` - notes whose empty `tags` vectors get filled in place.
-///
-/// # Errors
-/// * [`Error::Storage`] - the SQLite query fails.
-fn attach_all_tags(conn: &Connection, items: &mut [Note]) -> Result<()> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    let ids = format!("[{}]", items.iter().map(|n| n.id.0.to_string()).collect::<Vec<_>>().join(","));
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT note_id, tag FROM note_tags WHERE note_id IN (SELECT value FROM json_each(?1)) ORDER BY tag",
-        )
-        .map_err(storage)?;
-    let rows = stmt.query_map([ids], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(storage)?;
-    for row in rows {
-        let (id, tag) = row.map_err(storage)?;
-        if let Some(n) = items.iter_mut().find(|n| n.id.0 == id) {
-            n.tags.push(Tag(tag));
-        }
-    }
-    Ok(())
 }

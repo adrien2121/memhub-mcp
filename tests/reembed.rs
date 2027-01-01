@@ -32,7 +32,7 @@ fn embedded(name: &str) -> Result<Arc<dyn NoteStore>> {
     embed_worker::adopt_if_fresh(store.as_ref(), &e)?;
     let notes = NoteService::new(Arc::clone(&store), Some(Arc::clone(&e)), None);
     for (title, body) in [("a", "apple pie"), ("b", "banana bread")] {
-        notes.write(NewNote { title: title.into(), body: body.into(), tags: vec![] }, false)?;
+        notes.write(NewNote { title: title.into(), body: body.into() }, false)?;
     }
     embed_worker::drain(store.as_ref(), &e, &mut |_| {})?;
     Ok(store)
@@ -183,7 +183,7 @@ fn note_written_while_mismatched_stays_pending_until_confirmed() -> Result<()> {
     let drainer = embed_worker::spawn_drainer(Arc::clone(&store), Arc::clone(&new));
     let wake = drainer.wake();
     let notes = NoteService::new(Arc::clone(&store), Some(Arc::clone(&new)), Some(Arc::clone(&wake)));
-    notes.write(NewNote { title: "c".into(), body: "cherry tart".into(), tags: vec![] }, false)?;
+    notes.write(NewNote { title: "c".into(), body: "cherry tart".into() }, false)?;
     wake();
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(store.pending_count()?, 1, "no embedding under the wrong identity");

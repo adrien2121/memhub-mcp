@@ -16,9 +16,9 @@ use memhub_mcp::ports::store::NoteStore;
 use rmcp::ServiceExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// Builds a `NewNote` with the given title and body and no tags.
+/// Builds a `NewNote` with the given title and body.
 fn note(title: &str, body: &str) -> NewNote {
-    NewNote { title: title.into(), body: body.into(), tags: vec![] }
+    NewNote { title: title.into(), body: body.into() }
 }
 
 /// Returns the per-process test database path `<temp dir>/memhub-mcp_<name>_<pid>/m.db`.
@@ -189,14 +189,13 @@ fn one_hit_per_note_when_many_chunks_match() -> Result<()> {
     Ok(())
 }
 
-/// Proves a hit found only by the vector side shows its best chunk. The query `aple` has no keyword match, and the snippet must contain `apple`, the chunk the vector side chose.
+/// Proves a hit found only by the vector side returns the complete note, including the other chunks.
 #[test]
-fn vector_only_hit_shows_its_best_chunk() -> Result<()> {
+fn vector_only_hit_shows_its_full_body() -> Result<()> {
     let (e, _) = common::embedder("m", 4);
-    // "aple" has no keyword match, so the snippet is the vector side's chosen chunk.
     let body = "banana bread here now\n\napple tart here now\n\ncherry cake here now";
     let hits = hybrid("best_chunk", &e, &[note("a", body)], "aple")?;
     assert_eq!(hits.len(), 1);
-    assert!(hits[0].snippet.contains("apple"), "{}", hits[0].snippet);
+    assert_eq!(hits[0].body, body);
     Ok(())
 }

@@ -79,3 +79,26 @@ fn batches_count_and_malformed_lines_are_ignored() {
     p.daemon_sent(b"[{\"id\":2,\"result\":0}]\n");
     assert!(p.is_empty());
 }
+
+#[test]
+fn complete_lines_bypass_the_carry_buffer() {
+    // Given a full request in one read followed by an incomplete request.
+    let mut p = Pending::default();
+    let first = format!("{{\"id\":1,\"method\":\"{}\"}}\n", "a".repeat(8000));
+
+    // When the complete line arrives, no carry storage should be allocated.
+    p.client_sent(first.as_bytes());
+    assert_eq!(p.from_client.capacity(), 0);
+    p.client_sent(b"{\"id\":2,\"method\":\"");
+    for _ in 0..128 {
+        p.client_sent(&[b'x'; 8192]);
+    }
+
+    // Then the second request counts only after its newline arrives.
+    p.daemon_sent(b"{\"id\":1,\"result\":0}\n");
+    assert!(p.is_empty());
+    p.client_sent(b"\"}\n");
+    assert!(!p.is_empty());
+    p.daemon_sent(b"{\"id\":2,\"result\":0}\n");
+    assert!(p.is_empty());
+}

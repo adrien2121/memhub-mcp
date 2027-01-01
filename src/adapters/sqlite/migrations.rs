@@ -3,6 +3,7 @@
 use rusqlite::Connection;
 
 use super::chunk_sync::add_text_hash;
+use super::links::add_note_links;
 
 /// One forward migration: plain SQL, or Rust for steps SQLite cannot express.
 pub(super) enum Step {
@@ -54,4 +55,14 @@ CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     Step::Sql("DELETE FROM notes WHERE deleted_at IS NOT NULL;"),
     Step::Sql("ALTER TABLE chunks ADD COLUMN embed_attempts INTEGER NOT NULL DEFAULT 0;"),
     Step::Rust(add_text_hash),
+    Step::Rust(add_note_links),
+    Step::Rust(retire_tags),
 ];
+
+/// Preserve legacy rows and their foreign key until their notes are deleted.
+fn retire_tags(conn: &Connection) -> rusqlite::Result<()> {
+    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM note_tags)", [], |row| row.get::<_, bool>(0))? {
+        conn.execute_batch("DROP TABLE note_tags")?;
+    }
+    Ok(())
+}

@@ -9,7 +9,7 @@ use crate::ports::store::{EmbeddingQueue, NoteRecords, NoteSearch};
 
 /// Stores one embedded single-chunk note and returns its chunk id.
 fn embed_one(s: &SqliteStore, i: usize) -> ChunkId {
-    let note = NewNote { title: format!("n{i}"), body: "x".into(), tags: vec![] };
+    let note = NewNote { title: format!("n{i}"), body: "x".into() };
     s.create(&note, &[NewChunk { seq: 0, start: 0, end: 1, text: "x".into() }], false).unwrap();
     let chunk = s.pending_chunks(ChunkId(0), 1).unwrap()[0].id;
     let mut v = vec![0.1_f32; 8];

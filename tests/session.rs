@@ -7,7 +7,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// Builds a newline-terminated JSON-RPC `tools/call` request for `list_notes` with the given request id.
+/// Builds a newline-terminated JSON-RPC `tools/call` request for `read_note` with the given request id.
 ///
 /// # Arguments
 /// * `id` - JSON-RPC request id.
@@ -15,8 +15,9 @@ type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 /// # Returns
 /// The serialized request line, ending in `\n`.
 fn call(id: u32) -> String {
-    format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"list_notes","arguments":{{}}}}}}"#)
-        + "\n"
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"read_note","arguments":{{"id":1}}}}}}"#
+    ) + "\n"
 }
 
 /// Proves a request that reuses an in-flight id is refused and never reaches the server. Ids 1, 1 and 2 are sent over an in-memory duplex. The session must yield only requests 1 and 2, and the reply line must be a `-32600` error with id 1.

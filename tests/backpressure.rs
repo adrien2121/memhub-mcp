@@ -2,6 +2,9 @@
 //! floods requests without reading replies.
 #![cfg(unix)]
 
+use memhub_mcp::adapters::sqlite::SqliteStore;
+use memhub_mcp::domain::NewNote;
+use memhub_mcp::ports::store::NoteRecords;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -34,6 +37,7 @@ impl Daemon {
     ///
     /// # Arguments
     /// * `name` - label used in the temp directory and socket file names.
+    /// * `seed` - Legacy notes to install before the daemon opens its database.
     ///
     /// # Returns
     /// A `Daemon` that kills and reaps the child when dropped.
@@ -41,10 +45,16 @@ impl Daemon {
     /// # Errors
     /// * I/O errors while preparing the directory or spawning the shell.
     /// * `"daemon never listened"` if the socket accepts no connection within 30 seconds.
-    fn start(name: &str) -> Res<Self> {
+    fn start(name: &str, seed: &[NewNote]) -> Res<Self> {
         let dir = std::env::temp_dir().join(format!("memhub-mcp_bp_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
+        if !seed.is_empty() {
+            let store = SqliteStore::open_with_tokenizer(&dir.join("m.db"), "porter unicode61")?;
+            for note in seed {
+                store.create(note, &[], false)?;
+            }
+        }
         let socket = PathBuf::from(format!("/tmp/mmbp_{name}_{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let child = Command::new("sh")
@@ -154,7 +164,7 @@ fn max(a: (usize, usize, usize), b: (usize, usize, usize)) -> (usize, usize, usi
     (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2))
 }
 
-/// Starts a daemon with a 256-descriptor limit, seeds 300 notes, then runs 16 client connections that each send 64 `search_notes` requests at the same time.
+/// Seeds 300 legacy notes, starts a daemon with a 256-descriptor limit, then runs 16 client connections that each send 64 `search_notes` requests at the same time.
 ///
 /// Each connection has a writer thread and a reader thread, so requests and replies flow concurrently. The test samples the daemon's threads, open descriptors and RSS while the clients run. It asserts that all 1,024 replies arrived, none reports an error, and the peaks stay below 64 threads, 96 descriptors and 256 MiB RSS.
 ///
@@ -162,22 +172,12 @@ fn max(a: (usize, usize, usize), b: (usize, usize, usize)) -> (usize, usize, usi
 /// * Setup, socket, or thread failures, propagated with `?`.
 ///
 /// # Panics
-/// * If a seed note write fails, a client thread panics, or any assertion fails.
+/// * If a client thread panics, or any assertion fails.
 #[test]
 fn concurrent_searches_under_a_low_fd_limit_all_succeed_with_bounded_resources() -> Res<()> {
-    let daemon = Daemon::start("fds")?;
-    let (mut w, mut r) = daemon.session()?;
     let body: String = (0..200).map(|i| format!("alpha word{} ", i % 97)).collect();
-    for i in 0..300 {
-        let note = format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"tools/call","params":{{"name":"write_note","arguments":{{"title":"n{i}","body":"{body}"}}}}}}"#,
-            i + 1
-        );
-        w.write_all(format!("{note}\n").as_bytes())?;
-        let mut line = String::new();
-        r.read_line(&mut line)?;
-        assert!(!line.contains("\"isError\":true"), "seed failed: {line}");
-    }
+    let seed: Vec<_> = (0..300).map(|i| NewNote { title: format!("n{i}"), body: body.clone() }).collect();
+    let daemon = Daemon::start("fds", &seed)?;
     const CONNS: usize = 16;
     const PER: usize = 64;
     let failures = Arc::new(AtomicUsize::new(0));
@@ -234,7 +234,7 @@ fn concurrent_searches_under_a_low_fd_limit_all_succeed_with_bounded_resources()
 #[test]
 fn a_client_that_never_reads_replies_stalls_after_a_bounded_number_of_requests() -> Res<()> {
     const SENT: usize = 20_000;
-    let daemon = Daemon::start("flood")?;
+    let daemon = Daemon::start("flood", &[])?;
     let (mut w, mut r) = daemon.session()?;
     let written = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&written);

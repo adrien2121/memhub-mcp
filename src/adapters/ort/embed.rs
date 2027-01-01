@@ -26,6 +26,10 @@ impl Embedder for OrtEmbedder {
     ///   output has an unexpected shape or dimension.
     fn embed(&mut self, text: &str, kind: Kind) -> Result<Vec<f32>> {
         let enc = self.encode(text, kind)?;
+        let session = match &mut self.session {
+            super::Engine::Bge(model) => return model.embed(enc.get_ids()),
+            super::Engine::Ort(session) => session,
+        };
         let len = enc.len();
         let tensor = |v: Vec<i64>| Tensor::from_array(([1, len], v)).map_err(err);
         let mut inputs = vec![("input_ids", tensor(enc.get_ids().iter().map(|&i| i64::from(i)).collect())?)];
@@ -35,7 +39,7 @@ impl Embedder for OrtEmbedder {
         if self.use_type_ids {
             inputs.push(("token_type_ids", tensor(vec![0; len])?));
         }
-        let outputs = self.session.run(inputs).map_err(err)?;
+        let outputs = session.run(inputs).map_err(err)?;
         pool::pool(&self.cfg, &outputs[0])
     }
 

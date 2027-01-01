@@ -24,16 +24,21 @@ impl SqliteStore {
     ///   fails or the schema is newer than this binary, the index rebuild fails, or the vector tier
     ///   cannot be loaded.
     pub fn open_with_tokenizer(path: &Path, tokenizer: &str) -> Result<Self> {
+        Self::open_configured(path, tokenizer, usize::MAX)
+    }
+
+    /// Opens the store with the final vector threshold so live embeddings are counted once.
+    pub(crate) fn open_configured(path: &Path, tokenizer: &str, exact_max: usize) -> Result<Self> {
         let mut writer = connect(path)?;
         schema::check_fts5(&writer).map_err(storage)?;
         schema::migrate(&mut writer)?;
         schema::sync_tokenizer(&mut writer, tokenizer).map_err(storage)?;
-        let tier = RwLock::new(tier::load(&writer, usize::MAX)?);
+        let tier = RwLock::new(tier::load(&writer, exact_max)?);
         let (path, writer) = (path.to_path_buf(), Mutex::new(writer));
         let readers = Mutex::default();
         let build_at = std::sync::atomic::AtomicUsize::new(0);
         let building = Mutex::default();
-        Ok(Self { path, writer, readers, freed: Condvar::new(), tier, exact_max: usize::MAX, build_at, building })
+        Ok(Self { path, writer, readers, freed: Condvar::new(), tier, exact_max, build_at, building })
     }
 
     /// Sets how many embedded chunks exact (brute-force) vector search may scan before the
@@ -78,5 +83,19 @@ impl SqliteStore {
         let out = f(&tx)?;
         tx.commit().map_err(storage)?;
         after(&conn, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_open_sets_threshold_before_any_write() -> Result<()> {
+        // Given a custom threshold, when opening a fresh store.
+        let store = SqliteStore::open_configured(Path::new(":memory:"), "porter unicode61", 7)?;
+        // Then the configured limit applies immediately.
+        assert_eq!(store.exact_max, 7);
+        Ok(())
     }
 }

@@ -3,6 +3,17 @@
 Persistent memory for AI agents over MCP. Hybrid keyword + semantic search with a local
 embedding model.
 
+## Notes and search
+
+Write one self-contained fact per note, including any caveat. The body can contain up to
+150 Unicode code points, including whitespace and Markdown. The title has its own
+200-character limit. Writes, overwrites and edits reject longer bodies without changing
+the stored note. Markdown imports skip oversized bodies after removing frontmatter.
+
+`search_notes` returns `note_id`, `rank`, `title`, `body` and `version` for each hit.
+Clients that used `snippet` must switch to `body`. Existing long notes still appear in
+full. Use `limit` to request fewer results (default 10).
+
 ## Install
 
 macOS / Linux:
@@ -23,7 +34,7 @@ Then, in a new terminal:
 memhub-mcp setup
 ```
 
-`setup` downloads the model and onnxruntime (SHA-256 pinned), connects memhub-mcp to
+`setup` downloads the SHA-256-pinned BGE model and tokenizer, connects memhub-mcp to
 Claude Code, Codex, Gemini CLI, Cursor, omp, Copilot CLI, Claude Desktop and VS Code, and can add a
 "use your notes" rule to their instruction files. Safe to re-run; changed files are backed
 up as `.bak`. Flags: `memhub-mcp setup --help`.
@@ -67,5 +78,9 @@ Optional `config.toml` in the config dir, overridden by `MEMHUB_MCP_*` env vars.
 | macOS, Linux | `~/.local/share/memhub-mcp` | `~/.config/memhub-mcp` |
 | Windows | `%APPDATA%\memhub-mcp` | `%APPDATA%\memhub-mcp` |
 
-`setup` supports macOS arm64, Linux x86_64/aarch64 and Windows x86_64. Elsewhere, provide
-the model and onnxruntime 1.31 yourself and set `model_dir` / `ort_dylib`.
+The default BGE model with CLS pooling runs on the stock RTen CPU engine.
+After upgrading from ONNX Runtime, stop the daemon and run `memhub-mcp reembed`
+once to rebuild the vector index. Replace model files by rename, never by editing
+mapped files in place. Custom models and mean pooling use ONNX Runtime 1.31
+via `ort_dylib`. Setup can install that library on macOS arm64, Linux
+x86_64/aarch64 and Windows x86_64.

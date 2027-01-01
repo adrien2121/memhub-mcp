@@ -12,7 +12,7 @@ use crate::ports::store::NoteStore;
 ///
 /// # Arguments
 /// * `store` - Source of chunk embeddings, visited through `for_each_near`.
-/// * `filter` - Tag and update-time restrictions on which notes may match.
+/// * `filter` - update-time restrictions on which notes may match.
 /// * `query` - Unit-length query embedding, same dimension as the stored embeddings.
 /// * `depth` - Most notes to return.
 ///
@@ -37,6 +37,11 @@ pub fn nearest(
         }
     })?;
     let mut ranked: Vec<(NoteId, f32, ChunkId)> = best.into_iter().map(|(n, (s, c))| (n, s, c)).collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    Ok(ranked.into_iter().take(depth).map(|(n, s, c)| (n, f64::from(s), c)).collect())
+    let compare = |a: &(NoteId, f32, ChunkId), b: &(NoteId, f32, ChunkId)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+    if ranked.len() > depth {
+        ranked.select_nth_unstable_by(depth, compare);
+        ranked.truncate(depth);
+    }
+    ranked.sort_unstable_by(compare);
+    Ok(ranked.into_iter().map(|(n, s, c)| (n, f64::from(s), c)).collect())
 }

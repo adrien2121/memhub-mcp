@@ -24,17 +24,16 @@ fn db(name: &str) -> PathBuf {
     dir.join("m.db")
 }
 
-/// Builds an untagged [`NewNote`]; the tags argument is ignored.
+/// Builds a [`NewNote`].
 ///
 /// # Arguments
 /// * `title` - Note title.
 /// * `body` - Note body.
-/// * `_tags` - Unused.
 ///
 /// # Returns
 /// The note to create.
-fn note(title: &str, body: &str, _tags: &[&str]) -> NewNote {
-    NewNote { title: title.into(), body: body.into(), tags: Vec::new() }
+fn note(title: &str, body: &str) -> NewNote {
+    NewNote { title: title.into(), body: body.into() }
 }
 
 const UNICODE61: &str = "unicode61 remove_diacritics 2";
@@ -44,7 +43,7 @@ const UNICODE61: &str = "unicode61 remove_diacritics 2";
 #[test]
 fn unicode61_finds_french_accents() {
     let s = SqliteStore::open_with_tokenizer(&db("fr"), UNICODE61).unwrap();
-    let n = s.create(&note("Réunion", "décisions prises à l'été", &[]), &[], false).unwrap();
+    let n = s.create(&note("Réunion", "décisions prises à l'été"), &[], false).unwrap();
     let hits = s.fts_search("\"decisions\" \"ete\"", &SearchFilter::default(), 10).unwrap();
     assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![n.id]);
 }
@@ -57,7 +56,7 @@ fn switching_tokenizer_rebuilds_fts() {
     let path = db("retok");
     let n = SqliteStore::open_with_tokenizer(&path, "porter unicode61")
         .unwrap()
-        .create(&note("Runs", "running fast", &[]), &[], false)
+        .create(&note("Runs", "running fast"), &[], false)
         .unwrap();
     let s = SqliteStore::open_with_tokenizer(&path, UNICODE61).unwrap();
     assert_eq!(s.fts_search("\"running\"", &SearchFilter::default(), 10).unwrap()[0].0, n.id);

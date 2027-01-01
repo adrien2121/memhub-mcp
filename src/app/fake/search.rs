@@ -1,7 +1,5 @@
 //! [`NoteSearch`] for [`FakeStore`]: substring keyword search; no embeddings.
 
-use std::sync::atomic::Ordering;
-
 use super::FakeStore;
 use crate::domain::{ChunkId, NoteId, SearchFilter};
 use crate::error::{Error, Result};
@@ -14,7 +12,7 @@ impl NoteSearch for FakeStore {
     ///
     /// # Arguments
     /// * `query` - FTS5 expression as built by `app::query::build`.
-    /// * `filter` - Tag and `updated_at` bounds (after inclusive, before exclusive).
+    /// * `filter` - `updated_at` bounds (after inclusive, before exclusive).
     /// * `limit` - Most hits to return.
     ///
     /// # Returns
@@ -27,26 +25,9 @@ impl NoteSearch for FakeStore {
         let terms: Vec<String> = query.split(" OR ").map(|t| t.trim_matches('"').to_lowercase()).collect();
         let notes = self.lock()?;
         let hits = notes.iter().filter(|n| terms.iter().any(|t| n.body.to_lowercase().contains(t)));
-        let hits = hits.filter(|n| filter.tag.as_ref().is_none_or(|t| n.tags.contains(t)));
         let hits = hits.filter(|n| filter.updated_after.is_none_or(|a| n.updated_at >= a));
         let hits = hits.filter(|n| filter.updated_before.is_none_or(|b| n.updated_at < b));
         Ok(hits.map(|n| (n.id, -(n.id.0 as f64))).take(limit).collect())
-    }
-
-    /// Counts the call in `snippets` and uses the note's title as its snippet.
-    ///
-    /// # Arguments
-    /// * `_` - Query (ignored).
-    /// * `note` - Note to describe.
-    ///
-    /// # Returns
-    /// The note's title, or an empty string if absent.
-    ///
-    /// # Errors
-    /// * [`Error::Storage`] - The note mutex is poisoned.
-    fn fts_snippet(&self, _: &str, note: NoteId) -> Result<String> {
-        self.snippets.fetch_add(1, Ordering::Relaxed);
-        Ok(self.lock()?.iter().find(|n| n.id == note).map(|n| n.title.clone()).unwrap_or_default())
     }
 
     /// Visits nothing: the fake stores no embeddings.
@@ -72,5 +53,19 @@ impl NoteSearch for FakeStore {
     /// Never fails.
     fn chunk_text(&self, _: ChunkId) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// Finds no neighbours: the fake keeps no link graph.
+    ///
+    /// # Arguments
+    /// * `_` - Seeds and candidates (ignored).
+    ///
+    /// # Returns
+    /// Always empty.
+    ///
+    /// # Errors
+    /// Never fails.
+    fn neighbour_scores(&self, _: &[NoteId], _: &[NoteId]) -> Result<Vec<(NoteId, f64)>> {
+        Ok(Vec::new())
     }
 }

@@ -127,7 +127,7 @@ fn setup(name: &str, delay: Duration) -> Result<Setup> {
     Ok(Setup { store, embedder, panic_once, log, notes, search })
 }
 
-/// Writes an untagged note with `title` and `body` through the note service (no overwrite).
+/// Writes a note with `title` and `body` through the note service (no overwrite).
 ///
 /// # Arguments
 /// * `notes` - Service that writes and chunks the note.
@@ -137,7 +137,7 @@ fn setup(name: &str, delay: Duration) -> Result<Setup> {
 /// # Errors
 /// Any error from [`NoteService::write`].
 fn write(notes: &NoteService, title: &str, body: &str) -> Result<()> {
-    notes.write(NewNote { title: title.into(), body: body.into(), tags: Vec::new() }, false).map(|_| ())
+    notes.write(NewNote { title: title.into(), body: body.into() }, false).map(|_| ())
 }
 
 /// Runs an unfiltered search for `query` with a limit of 10 hits.

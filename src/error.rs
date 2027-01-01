@@ -25,9 +25,12 @@ pub enum Error {
     /// The request is malformed (bad cursor, unknown section, empty title...).
     #[error("invalid input: {0}")]
     InvalidInput(String),
-    /// A note body exceeds [`crate::domain::MAX_BODY`] bytes.
-    #[error("note body is {0} bytes, over the {max} byte limit", max = crate::domain::MAX_BODY)]
+    /// A note body exceeds [`crate::domain::MAX_BODY`] Unicode characters.
+    #[error("note body is {0} characters, over the {max} character limit. Please split it into shorter self-contained notes.", max = crate::domain::MAX_BODY)]
     TooLarge(usize),
+    /// A Markdown file exceeded the import byte budget before parsing.
+    #[error("Markdown file is {0} bytes, over the 1 MiB limit. Please split it into smaller files.")]
+    FileTooLarge(usize),
     /// The storage engine failed.
     #[error("storage: {0}")]
     Storage(String),

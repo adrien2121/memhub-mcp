@@ -1,5 +1,7 @@
-//! `Embedder` for any ONNX sentence-embedding model through onnxruntime, one text at a time.
+//! RTen for pinned BGE, ONNX Runtime for other ONNX models.
 
+mod bge;
+pub(crate) use bge::SHA as BGE_SHA;
 mod embed;
 mod encode;
 mod identity;
@@ -23,9 +25,14 @@ use self::tokenizer::OrtTokenizer;
 use crate::config::{Config, EmbedderConfig};
 use crate::error::{Error, Result};
 
-/// onnxruntime session plus tokenizer, configured by [`EmbedderConfig`].
+enum Engine {
+    Bge(Box<bge::Bge>),
+    Ort(Session),
+}
+
+/// Tokenizer and CPU inference engine selected by the model fingerprint.
 pub struct OrtEmbedder {
-    session: Session,
+    session: Engine,
     tokenizer: Arc<OrtTokenizer>,
     cfg: EmbedderConfig,
     identity: ModelIdentity,
@@ -47,7 +54,7 @@ fn err(e: impl std::fmt::Display) -> Error {
 }
 
 impl OrtEmbedder {
-    /// Hashes the model files, loads the tokenizer, the onnxruntime dylib and the model, and
+    /// Hashes the model files, loads the tokenizer and selected CPU engine, and
     /// checks the model's output dimension against the configuration.
     ///
     /// Reads `model.onnx` and `tokenizer.json` from `model_dir`. `OrtTokenizer::new` builds the
@@ -73,6 +80,13 @@ impl OrtEmbedder {
         let inner = Tokenizer::from_file(&tok_path).map_err(err)?;
         let tokenizer = Arc::new(OrtTokenizer::new(inner, cfg.max_tokens, &cfg.doc_prefix)?);
 
+        if identity.uses_bge() {
+            if cfg.dim != 384 || cfg.max_tokens > 512 {
+                return Err(err("BGE requires dim 384 and max_tokens <= 512"));
+            }
+            let session = Engine::Bge(Box::new(bge::Bge::load(&onnx, config.threads)?));
+            return Ok(Self { session, tokenizer, cfg, identity, use_mask: true, use_type_ids: true });
+        }
         let session = session::open(&cfg.ort_dylib, &onnx, config.threads)?;
         let has = |n: &str| session.inputs().iter().any(|i| i.name() == n);
         let (use_mask, use_type_ids) = (has("attention_mask"), has("token_type_ids"));
@@ -85,7 +99,7 @@ impl OrtEmbedder {
         if model_dim > 0 && model_dim as usize != cfg.dim {
             return Err(err(format!("model dim {model_dim} != configured dim {}", cfg.dim)));
         }
-        Ok(Self { session, tokenizer, cfg, identity, use_mask, use_type_ids })
+        Ok(Self { session: Engine::Ort(session), tokenizer, cfg, identity, use_mask, use_type_ids })
     }
 
     /// Returns the model identity (file hashes and vector-affecting settings) stored in the

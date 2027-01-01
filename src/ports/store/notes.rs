@@ -1,6 +1,6 @@
 //! Note records: create, read, edit, delete, list and re-chunk notes.
 
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Tag};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page};
 use crate::error::Result;
 
 /// Durable note records and their chunk sets; part of [`super::NoteStore`].
@@ -8,7 +8,7 @@ pub trait NoteRecords {
     /// Stores a note and its chunks in one transaction; the chunks start with embeddings pending.
     ///
     /// # Arguments
-    /// * `note` - Title, body and tags of the new note.
+    /// * `note` - Title, body of the new note.
     /// * `chunks` - Chunks of the body, each awaiting an embedding.
     /// * `overwrite` - Replace the live note with the same title instead of failing.
     ///
@@ -44,14 +44,13 @@ pub trait NoteRecords {
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
     fn read_by_title(&self, title: &str) -> Result<Option<Note>>;
 
-    /// Replaces body, tags and chunks if the stored version still equals `expected_version`
+    /// Replaces body and chunks if the stored version still equals `expected_version`
     /// (optimistic concurrency: a concurrent edit makes this one fail instead of being lost).
     ///
     /// # Arguments
     /// * `id` - Note to edit.
     /// * `expected_version` - Version the caller last read.
     /// * `body` - New body.
-    /// * `tags` - New full tag set.
     /// * `chunks` - Chunks of the new body; changed ones await an embedding.
     ///
     /// # Returns
@@ -61,9 +60,9 @@ pub trait NoteRecords {
     /// * [`crate::error::Error::NotFound`] - No live note has this id.
     /// * [`crate::error::Error::VersionMismatch`] - The stored version differs.
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
-    fn edit(&self, id: NoteId, expected_version: i64, body: &str, tags: &[Tag], chunks: &[NewChunk]) -> Result<Note>;
+    fn edit(&self, id: NoteId, expected_version: i64, body: &str, chunks: &[NewChunk]) -> Result<Note>;
 
-    /// Deletes a note permanently with its full-text index entry, tags and chunks.
+    /// Deletes a note permanently with its full-text index entry, links and chunks.
     ///
     /// # Arguments
     /// * `id` - Note to delete.

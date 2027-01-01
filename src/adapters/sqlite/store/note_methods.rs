@@ -1,7 +1,7 @@
 //! `NoteRecords` impl: note create, read, edit, delete, list and rechunk.
 
 use super::super::{SqliteStore, chunks, list, notes, tier};
-use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page, Tag};
+use crate::domain::{ListQuery, NewChunk, NewNote, Note, NoteId, Page};
 use crate::error::{Error, Result};
 use crate::ports::store::NoteRecords;
 
@@ -11,7 +11,7 @@ impl NoteRecords for SqliteStore {
     /// in-memory vector tier.
     ///
     /// # Arguments
-    /// * `note` - title, body and tags of the new note.
+    /// * `note` - title, body of the new note.
     /// * `chunks` - the body split into chunks; inserted without embeddings.
     /// * `overwrite` - when `true`, a live note with the same title is replaced instead of rejected.
     ///
@@ -32,7 +32,7 @@ impl NoteRecords for SqliteStore {
     /// * `id` - the note to read.
     ///
     /// # Returns
-    /// The note with its tags, or `None` if no live note has that id.
+    /// The note, or `None` if no live note has that id.
     ///
     /// # Errors
     /// * [`Error::Storage`] - the pool lock is poisoned, a connection cannot be opened, or the query fails.
@@ -46,7 +46,7 @@ impl NoteRecords for SqliteStore {
     /// * `title` - the title to look up.
     ///
     /// # Returns
-    /// The note with its tags, or `None` if no live note has that title.
+    /// The note, or `None` if no live note has that title.
     ///
     /// # Errors
     /// * [`Error::Storage`] - the pool lock is poisoned, a connection cannot be opened, or the query fails.
@@ -54,14 +54,13 @@ impl NoteRecords for SqliteStore {
         self.read(|c| notes::by_title(c, title))
     }
 
-    /// Replaces a note's body, tags and chunks if its version matches, in one `IMMEDIATE` write
+    /// Replaces a note's body and chunks if its version matches, in one `IMMEDIATE` write
     /// transaction; after commit, drops embeddings of deleted chunks from the vector tier.
     ///
     /// # Arguments
     /// * `id` - the note to edit.
     /// * `expected_version` - the version the caller last read; guards against lost updates.
     /// * `body` - the new body.
-    /// * `tags` - the new tag set; duplicates are stored once.
     /// * `chunks` - the new body split into chunks; unchanged chunk texts keep their embeddings.
     ///
     /// # Returns
@@ -72,9 +71,9 @@ impl NoteRecords for SqliteStore {
     /// * [`Error::VersionMismatch`] - the stored version differs from `expected_version`.
     /// * [`Error::InvalidInput`] - a chunk offset exceeds `i64::MAX`.
     /// * [`Error::Storage`] - the writer or vector-tier lock is poisoned, or SQLite fails.
-    fn edit(&self, id: NoteId, expected_version: i64, body: &str, tags: &[Tag], chunks: &[NewChunk]) -> Result<Note> {
+    fn edit(&self, id: NoteId, expected_version: i64, body: &str, chunks: &[NewChunk]) -> Result<Note> {
         self.write(
-            |tx| notes::edit(tx, id, expected_version, body, tags, chunks),
+            |tx| notes::edit(tx, id, expected_version, body, chunks),
             |_, (note, gone)| self.forget(&gone).map(|()| note),
         )
     }
@@ -95,7 +94,7 @@ impl NoteRecords for SqliteStore {
     /// Lists live notes one page at a time on a pooled read connection.
     ///
     /// # Arguments
-    /// * `query` - tag and update-time filters, page size and the cursor from the previous page.
+    /// * `query` - update-time filters, page size and the cursor from the previous page.
     ///
     /// # Returns
     /// One page of notes and the cursor for the next page, if any.

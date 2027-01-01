@@ -118,14 +118,14 @@ fn is_blank(c: char) -> bool {
 pub fn chunkless_notes(conn: &Connection) -> Result<Vec<NoteId>> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT n.id, n.body FROM notes n WHERE n.deleted_at IS NULL AND trim(n.body) <> '' \
+            "SELECT n.id, n.body FROM notes n WHERE n.deleted_at IS NULL \
              AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.note_id = n.id) ORDER BY n.id",
         )
         .map_err(storage)?;
     let mut ids = Vec::new();
     let mut rows = stmt.query([]).map_err(storage)?;
     while let Some(row) = rows.next().map_err(storage)? {
-        let body: String = row.get(1).map_err(storage)?;
+        let body = row.get_ref(1).map_err(storage)?.as_str().map_err(|e| Error::Storage(e.to_string()))?;
         if !body.chars().all(is_blank) {
             ids.push(NoteId(row.get(0).map_err(storage)?));
         }

@@ -15,7 +15,7 @@ use memhub_mcp::error::Result;
 use memhub_mcp::ports::embedder::SharedEmbedder;
 use memhub_mcp::ports::store::NoteStore;
 
-/// Loads the configured ONNX embedder when both `model.onnx` and the ORT dylib exist.
+/// Loads the configured ONNX embedder when both `model.onnx` and the tokenizer exist.
 ///
 /// Reads `Config::load()`. If either file is missing it prints a skip message to stderr and returns `Ok(None)`. Otherwise it loads `OrtEmbedder` into a shared handle.
 ///
@@ -27,7 +27,7 @@ use memhub_mcp::ports::store::NoteStore;
 fn real_embedder() -> Result<Option<SharedEmbedder>> {
     let config = Config::load()?;
     let dir = &config.embedder.model_dir;
-    if !dir.join("model.onnx").exists() || !config.embedder.ort_dylib.exists() {
+    if !dir.join("model.onnx").exists() || !dir.join("tokenizer.json").exists() {
         eprintln!("skipped: no model in {}", dir.display());
         return Ok(None);
     }
@@ -62,7 +62,7 @@ fn paraphrase_without_shared_words_ranks_target_first() -> Result<()> {
         ("car", "The automobile needs new tyres before winter."),
         ("taxes", "File the annual income declaration by April."),
     ] {
-        let n = notes.write(NewNote { title: title.into(), body: body.into(), tags: vec![] }, false)?;
+        let n = notes.write(NewNote { title: title.into(), body: body.into() }, false)?;
         if title == "car" {
             target = Some(n.id);
         }

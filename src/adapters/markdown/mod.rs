@@ -5,18 +5,13 @@ mod parse;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::domain::{MAX_BODY, NewNote};
+use crate::domain::NewNote;
 use crate::error::{Error, Result};
 
 pub use parse::parse;
 
-/// One parsed source file.
-pub struct SourceNote {
-    /// File path relative to the import root.
-    pub path: PathBuf,
-    /// Note to store; tags include `folder:<dir>` and `permalink:<p>` when known.
-    pub note: NewNote,
-}
+/// Byte budget before removing frontmatter and validating the body.
+const MAX_FILE_BYTES: usize = 1_048_576;
 
 /// Result of [`walk`].
 pub struct Walk {
@@ -41,8 +36,17 @@ pub struct Walk {
 /// * [`Error::Io`] - `root` itself can't be read.
 pub fn walk(root: &Path) -> Result<Walk> {
     let mut walk = Walk { files: Vec::new(), failed: 0 };
-    let mut stack = vec![(root.to_path_buf(), std::fs::read_dir(root)?)];
-    while let Some((dir, entries)) = stack.pop() {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if dir == root => return Err(e.into()),
+            Err(e) => {
+                eprintln!("failed {}: {e}", dir.display());
+                walk.failed += 1;
+                continue;
+            }
+        };
         for entry in entries {
             let (path, kind) = match entry.and_then(|e| e.file_type().map(|t| (e.path(), t))) {
                 Ok(entry) => entry,
@@ -57,13 +61,7 @@ pub fn walk(root: &Path) -> Result<Walk> {
                 continue;
             }
             if kind.is_dir() {
-                match std::fs::read_dir(&path) {
-                    Ok(sub) => stack.push((path, sub)),
-                    Err(e) => {
-                        eprintln!("failed {}: {e}", path.display());
-                        walk.failed += 1;
-                    }
-                }
+                stack.push(path);
             } else if path.extension().is_some_and(|e| e == "md") {
                 walk.files.push(path);
             }
@@ -73,37 +71,30 @@ pub fn walk(root: &Path) -> Result<Walk> {
     Ok(walk)
 }
 
-/// Reads the file at `root/rel` and parses it with [`parse`], reading at most [`MAX_BODY`] + 1
+/// Reads the file at `root/rel` and parses it with [`parse`], reading at most [`MAX_FILE_BYTES`] + 1
 /// bytes so an oversized file is detected without loading it whole.
-///
-/// The title falls back to the file stem and the parent directory of `rel` (if any) becomes a
-/// `folder:<dir>` tag.
 ///
 /// # Arguments
 /// * `root` - Import root directory.
-/// * `rel` - File path relative to `root`; kept verbatim in the result.
+/// * `rel` - File path relative to `root`.
 ///
 /// # Returns
-/// The relative path and the parsed note.
+/// The parsed note.
 ///
 /// # Errors
-/// * [`Error::TooLarge`] - The file exceeds [`MAX_BODY`] bytes; carries its size from metadata
+/// * [`Error::FileTooLarge`] - The file exceeds [`MAX_FILE_BYTES`] bytes; carries its size from metadata
 ///   (or the bytes read if metadata fails).
 /// * [`Error::Io`] - The file can't be opened or read, or isn't valid UTF-8 (kind `InvalidData`).
-pub fn read(root: &Path, rel: &Path) -> Result<SourceNote> {
+pub fn read(root: &Path, rel: &Path) -> Result<NewNote> {
     let mut bytes = Vec::new();
     let file = std::fs::File::open(root.join(rel))?;
-    file.take(MAX_BODY as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_BODY {
+    file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_FILE_BYTES {
         let len =
             std::fs::metadata(root.join(rel)).map_or(bytes.len(), |m| usize::try_from(m.len()).unwrap_or(usize::MAX));
-        return Err(Error::TooLarge(len));
+        return Err(Error::FileTooLarge(len));
     }
     let text = String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let stem = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    // Join with `/` on every OS, so Windows imports tag `folder:a/b`, not `folder:a\b`.
-    let folder =
-        rel.parent().map(|p| p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"));
-    let folder = folder.filter(|p| !p.is_empty());
-    Ok(SourceNote { path: rel.to_path_buf(), note: parse(&text, &stem, folder.as_deref()) })
+    Ok(parse(&text, &stem))
 }

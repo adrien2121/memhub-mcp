@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use memhub_mcp::app::embed_worker;
 use memhub_mcp::app::nearest::nearest;
 use memhub_mcp::app::notes::NoteService;
-use memhub_mcp::domain::{NewNote, Note, SearchFilter, Tag};
+use memhub_mcp::domain::{NewNote, Note, SearchFilter};
 use memhub_mcp::error::Result;
 use memhub_mcp::ports::embedder::{Kind, SharedEmbedder};
 use memhub_mcp::ports::store::NoteStore;
@@ -35,22 +35,20 @@ fn setup(name: &str, identity: &str, max_tokens: usize) -> Result<(Arc<dyn NoteS
     Ok((store, e, notes))
 }
 
-/// Writes a note with an optional single tag (no overwrite); its chunks start pending.
+/// Writes a note (no overwrite); its chunks start pending.
 ///
 /// # Arguments
 /// * `notes` - Note service under test.
 /// * `title` - Note title.
 /// * `body` - Note body.
-/// * `tag` - Optional tag name; `None` writes an untagged note.
 ///
 /// # Returns
 /// The created note.
 ///
 /// # Errors
 /// Any error from [`NoteService::write`].
-fn write(notes: &NoteService, title: &str, body: &str, tag: Option<&str>) -> Result<Note> {
-    let tags = tag.map(|t| vec![Tag(t.into())]).unwrap_or_default();
-    notes.write(NewNote { title: title.into(), body: body.into(), tags }, false)
+fn write(notes: &NoteService, title: &str, body: &str) -> Result<Note> {
+    notes.write(NewNote { title: title.into(), body: body.into() }, false)
 }
 
 /// Embeds `text` as a search query with the shared embedder, holding its lock for the call.
@@ -92,9 +90,9 @@ fn wait_drained(store: &dyn NoteStore) -> Result<usize> {
 #[test]
 fn nearest_keeps_best_chunk_per_note_and_limits_to_k() -> Result<()> {
     let (store, e, notes) = setup("nearest_best", "m1", 3)?;
-    let long = write(&notes, "long", "lorem ipsum dolor sit amet zebra stripes gallop", None)?;
-    let other = write(&notes, "other", "zebra crossing", None)?;
-    write(&notes, "far", "cats sleep", None)?;
+    let long = write(&notes, "long", "lorem ipsum dolor sit amet zebra stripes gallop")?;
+    let other = write(&notes, "other", "zebra crossing")?;
+    write(&notes, "far", "cats sleep")?;
     embed_worker::drain(store.as_ref(), &e, &mut |_| {})?;
     let hits = nearest(store.as_ref(), &SearchFilter::default(), &query(&e, "zebra stripes gallop")?, 10)?;
     assert_eq!(hits.len(), 3, "one hit per note, not per chunk: {hits:?}");
@@ -106,21 +104,19 @@ fn nearest_keeps_best_chunk_per_note_and_limits_to_k() -> Result<()> {
     Ok(())
 }
 
-/// Proves `nearest` applies the tag filter and skips deleted notes and unembedded chunks: of four
-/// "apple" notes only the embedded, live note tagged "food" is returned.
+/// Proves `nearest` skips deleted notes and unembedded chunks.
 #[test]
-fn nearest_filters_tag_and_skips_pending_and_deleted() -> Result<()> {
+fn nearest_skips_pending_and_deleted() -> Result<()> {
     let (store, e, notes) = setup("nearest_filter", "m1", 64)?;
-    let tagged = write(&notes, "a", "apple pie", Some("food"))?;
-    write(&notes, "b", "apple tart", None)?;
-    let deleted = write(&notes, "c", "apple crumble", Some("food"))?;
+    let live = write(&notes, "a", "apple pie")?;
+    let deleted = write(&notes, "c", "apple crumble")?;
     embed_worker::drain(store.as_ref(), &e, &mut |_| {})?;
     notes.delete(deleted.id)?;
-    write(&notes, "d", "apple pie", Some("food"))?;
+    write(&notes, "d", "apple pie")?;
     assert_eq!(store.pending_count()?, 1, "note d stays unembedded");
-    let filter = SearchFilter { tag: Some(Tag("food".into())), ..Default::default() };
+    let filter = SearchFilter::default();
     let hits = nearest(store.as_ref(), &filter, &query(&e, "apple pie")?, 10)?;
-    assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![tagged.id]);
+    assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![live.id]);
     Ok(())
 }
 
@@ -132,8 +128,8 @@ fn drainer_embeds_pending_chunks_after_wake() -> Result<()> {
     let drainer = embed_worker::spawn_drainer(Arc::clone(&store), Arc::clone(&e));
     let wake = drainer.wake();
     assert_eq!(wait_drained(store.as_ref())?, 0);
-    write(&notes, "a", "apple pie", None)?;
-    write(&notes, "b", "banana bread", None)?;
+    write(&notes, "a", "apple pie")?;
+    write(&notes, "b", "banana bread")?;
     assert_eq!(store.pending_count()?, 2);
     wake();
     assert_eq!(wait_drained(store.as_ref())?, 0);
@@ -145,7 +141,7 @@ fn drainer_embeds_pending_chunks_after_wake() -> Result<()> {
 #[test]
 fn drainer_embeds_nothing_on_model_mismatch() -> Result<()> {
     let (store, _, notes) = setup("drainer_mismatch", "old", 64)?;
-    write(&notes, "a", "apple pie", None)?;
+    write(&notes, "a", "apple pie")?;
     let (new, _) = common::embedder("new", 64);
     let drainer = embed_worker::spawn_drainer(Arc::clone(&store), new);
     let wake = drainer.wake();
@@ -163,7 +159,7 @@ fn drainer_survives_embedder_failure() -> Result<()> {
     let (e, down) = common::embedder("m1", 64);
     embed_worker::adopt_if_fresh(store.as_ref(), &e)?;
     let notes = NoteService::new(Arc::clone(&store), Some(Arc::clone(&e)), None);
-    write(&notes, "a", "apple pie", None)?;
+    write(&notes, "a", "apple pie")?;
     down.store(true, Ordering::SeqCst);
     let drainer = embed_worker::spawn_drainer(Arc::clone(&store), Arc::clone(&e));
     let wake = drainer.wake();

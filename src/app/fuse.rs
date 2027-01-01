@@ -1,23 +1,21 @@
-//! Convex combination of min-max-normalised keyword and vector scores.
+//! Convex combination of min-max-normalised ranked lists.
 
 use std::collections::HashMap;
 
 use crate::domain::NoteId;
 
-/// Merges keyword and vector rankings into one: each list is min-max normalised to 0..=1 (a
-/// single hit or all-equal scores normalise to 1.0, a note missing from a list gets 0 there),
-/// then score = (1 - alpha) · keyword + alpha · vector. Pure.
+/// Merges weighted rankings into one: each list min-max normalised to 0..=1 (a single hit or
+/// all-equal scores normalise to 1.0, a note missing from a list gets 0 there), then
+/// score = sum of weight * normalised. Weights are the caller's convex coefficients (sum to 1).
 ///
 /// # Arguments
-/// * `keyword` - (note, score) pairs from full-text search, higher is better.
-/// * `vector` - (note, cosine score) pairs from vector search, higher is better.
-/// * `alpha` - Weight of the vector list, 0.0..=1.0; the keyword list gets `1 - alpha`.
+/// * `lists` - (scored list, weight) pairs; scores higher is better.
 ///
 /// # Returns
-/// Every note found in either list, best fused score first; ties by ascending [`NoteId`].
-pub fn fuse(keyword: &[(NoteId, f64)], vector: &[(NoteId, f64)], alpha: f64) -> Vec<NoteId> {
+/// Every note found in any list, best fused score first; ties by ascending [`NoteId`].
+pub fn fuse(lists: &[(&[(NoteId, f64)], f64)]) -> Vec<NoteId> {
     let mut scores: HashMap<NoteId, f64> = HashMap::new();
-    for (list, weight) in [(keyword, 1.0 - alpha), (vector, alpha)] {
+    for &(list, weight) in lists {
         let lo = list.iter().map(|x| x.1).fold(f64::INFINITY, f64::min);
         let hi = list.iter().map(|x| x.1).fold(f64::NEG_INFINITY, f64::max);
         for &(id, s) in list {
@@ -64,7 +62,7 @@ mod tests {
         // Normalised: note 1 = 0.5·1.0 + 0.5·0.975, note 2 = 0.5·0.25 + 0.5·1.0, so the keyword winner stays first.
         let keyword = scored(&[(1, 9.0), (2, 3.0), (3, 2.5), (4, 1.0)]);
         let vector = scored(&[(2, 0.75), (3, 0.745), (1, 0.74), (4, 0.35)]);
-        assert_eq!(fuse(&keyword, &vector, 0.5), ids(&[1, 2, 3, 4]));
+        assert_eq!(fuse(&[(&keyword[..], 0.5), (&vector[..], 0.5)]), ids(&[1, 2, 3, 4]));
     }
 
     /// Proves a lone keyword hit and an all-equal keyword list each normalise to 1.0, checked
@@ -72,18 +70,23 @@ mod tests {
     #[test]
     fn single_hit_and_equal_scores_normalise_to_one() {
         // Note 3 is the only keyword hit: 0.5 · 1.0 ties note 1 (vector best) and beats note 2 (vector worst, 0).
-        assert_eq!(fuse(&scored(&[(3, 5.0)]), &scored(&[(1, 0.9), (2, 0.1)]), 0.5), ids(&[1, 3, 2]));
+        let a = scored(&[(3, 5.0)]);
+        let b = scored(&[(1, 0.9), (2, 0.1)]);
+        assert_eq!(fuse(&[(&a[..], 0.5), (&b[..], 0.5)]), ids(&[1, 3, 2]));
         let equal = scored(&[(4, 2.0), (5, 2.0)]);
-        assert_eq!(fuse(&equal, &scored(&[(1, 0.8), (2, 0.2)]), 0.5), ids(&[1, 4, 5, 2]));
+        let c = scored(&[(1, 0.8), (2, 0.2)]);
+        assert_eq!(fuse(&[(&equal[..], 0.5), (&c[..], 0.5)]), ids(&[1, 4, 5, 2]));
     }
 
     /// Proves that with one list empty the other list's order (ties by ascending id) is kept,
     /// and that two empty lists give no result.
     #[test]
     fn one_list_keeps_its_order_and_empty_is_empty() {
-        assert_eq!(fuse(&[], &scored(&[(7, 0.2), (5, 0.9)]), 0.5), ids(&[5, 7]));
-        assert_eq!(fuse(&scored(&[(9, 1.0), (2, 1.0)]), &[], 0.5), ids(&[2, 9]));
-        assert!(fuse(&[], &[], 0.5).is_empty());
+        let a = scored(&[(7, 0.2), (5, 0.9)]);
+        assert_eq!(fuse(&[(&[][..], 0.5), (&a[..], 0.5)]), ids(&[5, 7]));
+        let b = scored(&[(9, 1.0), (2, 1.0)]);
+        assert_eq!(fuse(&[(&b[..], 0.5), (&[][..], 0.5)]), ids(&[2, 9]));
+        assert!(fuse(&[(&[][..], 0.5), (&[][..], 0.5)]).is_empty());
     }
 
     /// Proves a note found only by keyword with the top score ties a note found by both lists
@@ -95,6 +98,6 @@ mod tests {
         // Notes 5 and 3 tie, so the lower ID goes first.
         let keyword = scored(&[(5, 10.0), (2, 2.0), (3, 0.0)]);
         let vector = scored(&[(2, 0.7), (3, 0.9), (4, 0.5)]);
-        assert_eq!(fuse(&keyword, &vector, 0.5), ids(&[3, 5, 2, 4]));
+        assert_eq!(fuse(&[(&keyword[..], 0.5), (&vector[..], 0.5)]), ids(&[3, 5, 2, 4]));
     }
 }

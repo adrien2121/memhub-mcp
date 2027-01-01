@@ -1,11 +1,14 @@
-//! Plain data types shared by every layer: notes, chunks, tags, hits, pages.
+//! Plain data types shared by every layer: notes, chunks, hits, pages.
 
 use serde::{Deserialize, Serialize};
 
-/// Largest accepted note body, in bytes.
-pub const MAX_BODY: usize = 1_048_576;
+/// Largest accepted note body, in Unicode scalar values.
+pub const MAX_BODY: usize = 150;
 /// Search queries are cut to this many bytes before any tokenising.
 pub const MAX_QUERY: usize = 2048;
+/// Default weight of the graph list in hybrid fusion; keyword and vector lists share the rest
+/// equally. Wikilink reranking is opt-in.
+pub const GRAPH_WEIGHT: f64 = 0.0;
 
 /// Caps a search query at [`MAX_QUERY`] bytes without splitting a UTF-8 character, so tokenisers never see oversized input.
 ///
@@ -40,19 +43,19 @@ impl std::fmt::Display for NoteId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ChunkId(pub i64);
 
-/// A note tag (basic-memory folders become tags).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct Tag(pub String);
-
-/// One keyword-search result.
+/// One complete note returned by keyword or hybrid search.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
     /// Matching note.
     pub note_id: NoteId,
     /// Lower is better: raw FTS5 `bm25()` when keyword-only, fused position (from 1) when hybrid.
     pub rank: f64,
-    /// FTS5 `snippet()` text.
-    pub snippet: String,
+    /// Current note title.
+    pub title: String,
+    /// Complete, unmodified Markdown.
+    pub body: String,
+    /// Version for subsequent edits.
+    pub version: i64,
 }
 
 /// Opaque position after which the next page starts.
@@ -62,8 +65,6 @@ pub struct Cursor(pub String);
 /// Filters and paging for listing notes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ListQuery {
-    /// Only notes carrying this tag.
-    pub tag: Option<Tag>,
     /// Only notes updated at or after this Unix time.
     pub updated_after: Option<i64>,
     /// Only notes updated before this Unix time.
@@ -83,7 +84,9 @@ pub struct Page<T> {
     pub next_cursor: Option<Cursor>,
 }
 
+mod links;
 mod note;
 mod search;
+pub use links::wikilink_targets;
 pub use note::{Chunk, EditOp, NewChunk, NewNote, Note};
 pub use search::{EmbedderChange, ReembedStatus, SearchFilter, SearchRequest, SearchResults};

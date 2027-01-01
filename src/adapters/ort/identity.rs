@@ -31,6 +31,10 @@ pub struct ModelIdentity {
 }
 
 impl ModelIdentity {
+    pub(super) fn uses_bge(&self) -> bool {
+        self.onnx_sha256 == super::BGE_SHA && self.pooling == Pooling::Cls
+    }
+
     /// Hashes the model files and copies the vector-affecting settings from `cfg`.
     ///
     /// Reads both files fully (streamed, 64 KiB at a time).
@@ -75,7 +79,7 @@ impl fmt::Display for ModelIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "model={} onnx={} tokenizer={} pooling={:?} normalize=true query_prefix={:?} doc_prefix={:?} max_tokens={} dim={}",
+            "model={} onnx={} tokenizer={} pooling={:?} normalize=true query_prefix={:?} doc_prefix={:?} max_tokens={} dim={}{}",
             self.model_id,
             self.onnx_sha256,
             self.tokenizer_sha256,
@@ -83,7 +87,8 @@ impl fmt::Display for ModelIdentity {
             self.query_prefix,
             self.doc_prefix,
             self.max_tokens,
-            self.dim
+            self.dim,
+            if self.uses_bge() { " engine=rten-bge-v1" } else { "" }
         )
     }
 }
@@ -98,7 +103,7 @@ impl fmt::Display for ModelIdentity {
 ///
 /// # Errors
 /// * [`Error::Embedder`] - The file cannot be opened or read; the message names the path.
-fn sha256(path: &Path) -> Result<String> {
+pub(super) fn sha256(path: &Path) -> Result<String> {
     let err = |e: std::io::Error| Error::Embedder(format!("{}: {e}", path.display()));
     let mut file = std::fs::File::open(path).map_err(err)?;
     let mut hasher = Sha256::new();
@@ -110,5 +115,5 @@ fn sha256(path: &Path) -> Result<String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(format!("{:x}", hasher.finalize()))
 }

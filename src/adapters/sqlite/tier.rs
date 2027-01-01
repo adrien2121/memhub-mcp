@@ -107,7 +107,7 @@ impl SqliteStore {
     /// only the index's candidates; filtered queries, or the exact tier, scan every match in SQLite.
     ///
     /// # Arguments
-    /// * `filter` - tag and `updated_at` range; anything but the default forces a full scan.
+    /// * `filter` - `updated_at` range; anything but the default forces a full scan.
     /// * `query` - the query embedding.
     /// * `visit` - called with chunk id, note id and stored embedding, valid only during the call.
     ///

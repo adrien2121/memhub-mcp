@@ -10,13 +10,7 @@ use super::storage;
 use crate::domain::{Chunk, ChunkId, NoteId, SearchFilter};
 use crate::error::{Error, Result};
 
-/// Converts a `usize` (offset, count or limit) to the `i64` SQLite stores integers as.
-///
-/// # Arguments
-/// * `n` - the unsigned value to convert.
-///
-/// # Returns
-/// `n` as an `i64`.
+/// Converts an unsigned offset, count or limit to a SQLite integer.
 ///
 /// # Errors
 /// * [`Error::InvalidInput`] - `n` exceeds `i64::MAX`.
@@ -99,7 +93,7 @@ pub fn text(conn: &Connection, chunk: ChunkId) -> Result<Option<String>> {
 ///
 /// # Arguments
 /// * `conn` - open database connection.
-/// * `filter` - optional tag and `updated_at` range (after inclusive, before exclusive).
+/// * `filter` - optional `updated_at` range (after inclusive, before exclusive).
 /// * `visit` - called with the chunk id, its note id and the decoded embedding; the slice is
 ///   only valid during the call.
 ///
@@ -110,16 +104,16 @@ pub fn for_each_embedding(
     filter: &SearchFilter,
     visit: &mut dyn FnMut(ChunkId, NoteId, &[f32]),
 ) -> Result<()> {
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT c.id, c.note_id, c.embedding FROM chunks c JOIN notes n ON n.id = c.note_id \
-             WHERE c.embedding IS NOT NULL AND n.deleted_at IS NULL \
-             AND (?1 IS NULL OR EXISTS (SELECT 1 FROM note_tags t WHERE t.note_id = n.id AND t.tag = ?1)) \
-             AND (?2 IS NULL OR n.updated_at >= ?2) AND (?3 IS NULL OR n.updated_at < ?3)",
-        )
-        .map_err(storage)?;
-    let tag = filter.tag.as_ref().map(|t| &t.0);
-    let mut rows = stmt.query(params![tag, filter.updated_after, filter.updated_before]).map_err(storage)?;
+    const ALL: &str = "SELECT c.id, c.note_id, c.embedding FROM chunks c JOIN notes n ON n.id = c.note_id \
+                       WHERE c.embedding IS NOT NULL AND n.deleted_at IS NULL ORDER BY c.id";
+    // Check dates before fetching embeddings, keeping the earliest chunk first on ties.
+    const DATED: &str = "SELECT c.id, c.note_id, c.embedding FROM notes n CROSS JOIN chunks c ON n.id = c.note_id \
+                         WHERE n.deleted_at IS NULL AND (?1 IS NULL OR n.updated_at >= ?1) \
+                         AND (?2 IS NULL OR n.updated_at < ?2) AND c.embedding IS NOT NULL ORDER BY n.id, c.id";
+    let bounds = params![filter.updated_after, filter.updated_before];
+    let (sql, args) = if filter == &SearchFilter::default() { (ALL, params![]) } else { (DATED, bounds) };
+    let mut stmt = conn.prepare_cached(sql).map_err(storage)?;
+    let mut rows = stmt.query(args).map_err(storage)?;
     let mut buf = Vec::new();
     while let Some(r) = rows.next().map_err(storage)? {
         let id = ChunkId(r.get(0).map_err(storage)?);

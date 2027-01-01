@@ -40,14 +40,14 @@ pub fn import(service: &NoteService, dir: &Path) -> Result<Report> {
     let mut report = Report { failed: walk.failed, ..Report::default() };
     for path in walk.files {
         let rel = path.strip_prefix(dir).unwrap_or(&path);
-        let outcome = markdown::read(dir, rel).and_then(|src| service.write(src.note, false));
+        let outcome = markdown::read(dir, rel).and_then(|note| service.write(note, false));
         match outcome {
             Ok(_) => report.imported += 1,
             Err(Error::Conflict { existing_id }) => {
                 eprintln!("skipped {}: title already used by note {}", rel.display(), existing_id.0);
                 report.skipped += 1;
             }
-            Err(e @ Error::TooLarge(_)) => {
+            Err(e @ (Error::TooLarge(_) | Error::FileTooLarge(_))) => {
                 eprintln!("skipped {}: {e}", rel.display());
                 report.skipped += 1;
             }

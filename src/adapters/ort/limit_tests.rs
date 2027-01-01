@@ -9,13 +9,10 @@ use crate::ports::embedder::Kind;
 /// the document prefix, instead of treating the prefix as zero tokens.
 ///
 /// Uses a word-level tokenizer with no unknown token, which errors on any out-of-vocabulary
-/// word, and a placeholder `model.onnx`; returns early when the onnxruntime dylib is missing.
+/// word, and a placeholder `model.onnx`.
 #[test]
 fn load_fails_when_doc_prefix_cannot_be_encoded() {
     let Ok(mut config) = Config::load() else { return };
-    if !config.embedder.ort_dylib.exists() {
-        return;
-    }
     let dir = std::env::temp_dir().join(format!("memhub-mcp_prefix_{}", std::process::id()));
     let json = r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],
         "normalizer":null,"pre_tokenizer":{"type":"Whitespace"},"post_processor":null,

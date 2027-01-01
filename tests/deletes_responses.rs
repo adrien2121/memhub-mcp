@@ -8,7 +8,7 @@ use memhub_mcp::adapters::sqlite::SqliteStore;
 use memhub_mcp::app::notes::NoteService;
 use memhub_mcp::app::reembed::ReembedService;
 use memhub_mcp::app::search::SearchService;
-use memhub_mcp::domain::{ListQuery, NewNote, Tag};
+use memhub_mcp::domain::{ListQuery, NewNote};
 use memhub_mcp::error::Error;
 use memhub_mcp::mcp::server::MemoryServer;
 use memhub_mcp::ports::store::{NoteRecords, NoteStore};
@@ -36,17 +36,16 @@ fn db(name: &str) -> PathBuf {
     dir.join("m.db")
 }
 
-/// Builds a `NewNote` with the given title, body and tags, each tag wrapped in `Tag`.
+/// Builds a `NewNote` with the given title and body.
 ///
 /// # Arguments
 /// * `title` - note title.
 /// * `body` - note body text.
-/// * `tags` - tag names, one `Tag` per entry.
 ///
 /// # Returns
 /// The assembled `NewNote`.
-fn note(title: &str, body: &str, tags: &[&str]) -> NewNote {
-    NewNote { title: title.into(), body: body.into(), tags: tags.iter().map(|t| Tag((*t).into())).collect() }
+fn note(title: &str, body: &str) -> NewNote {
+    NewNote { title: title.into(), body: body.into() }
 }
 
 /// Runs a SQL query that returns one integer in its first column and returns that integer.
@@ -74,8 +73,8 @@ fn count(c: &Connection, sql: &str) -> i64 {
 fn delete_purges_text_and_fts_row() {
     let path = db("purge");
     let s = SqliteStore::open_with_tokenizer(&path, TOK).unwrap();
-    let n = s.create(&note("Gone", "zebra stripes", &[]), &[], false).unwrap();
-    s.create(&note("Kept", "lion mane", &[]), &[], false).unwrap();
+    let n = s.create(&note("Gone", "zebra stripes"), &[], false).unwrap();
+    s.create(&note("Kept", "lion mane"), &[], false).unwrap();
     let raw = Connection::open(&path).unwrap();
     let before = count(&raw, "SELECT count(*) FROM notes_fts_docsize");
     s.delete(n.id).unwrap();
@@ -86,7 +85,8 @@ fn delete_purges_text_and_fts_row() {
 
 /// Rewinds a freshly created database to an older schema `version` so the upgrade path can be tested.
 /// It always drops the `text_hash` column (added by the schema version 4 migration: SHA-256 of chunk
-/// text, so unchanged chunks keep their embedding); below version 3 it also drops `embed_attempts`
+/// text, so unchanged chunks keep their embedding) and always drops `note_links` (schema version 5);
+/// below version 3 it also drops `embed_attempts`
 /// (added by the schema version 3 migration: failed embedding attempts per chunk); and for version 1
 /// it inserts an old-style soft-deleted note, which the schema version 2 migration must purge.
 /// Every rewind inserts one live note with an embedded chunk so the version 4 `text_hash` backfill
@@ -101,6 +101,13 @@ fn delete_purges_text_and_fts_row() {
 fn rewind(path: &std::path::Path, version: u32) {
     drop(SqliteStore::open_with_tokenizer(path, TOK).unwrap());
     let raw = Connection::open(path).unwrap();
+    raw.execute_batch(
+        "DROP TABLE IF EXISTS note_links;
+         CREATE TABLE note_tags(note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+         tag TEXT NOT NULL, PRIMARY KEY(note_id, tag)) WITHOUT ROWID;
+         CREATE INDEX note_tags_tag ON note_tags(tag, note_id);",
+    )
+    .unwrap();
     if raw
         .query_row("SELECT count(*) FROM pragma_table_info('chunks') WHERE name = 'text_hash'", [], |r| {
             r.get::<_, i64>(0)
@@ -131,9 +138,9 @@ fn rewind(path: &std::path::Path, version: u32) {
     raw.pragma_update(None, "user_version", version).unwrap();
 }
 
-/// Checks that databases at schema versions 0 through 3 upgrade to version 4 with correct data.
+/// Checks that databases at schema versions 0 through 3 upgrade to version 6 with correct data.
 ///
-/// For each starting version, builds the database with `rewind` (version 0 skips the rewind), reopens it through `SqliteStore` to run migrations, then checks on a raw connection: `user_version` is 4, every `text_hash` is the 32-byte SHA-256 of its chunk text, `embed_attempts` exists, no soft-deleted notes remain, the `walrus` note is purged from both the notes and FTS tables, the live `otter` note is searchable only when a row was seeded, and `integrity_check` returns `ok`.
+/// For each starting version, builds the database with `rewind` (version 0 skips the rewind), reopens it through `SqliteStore` to run migrations, then checks on a raw connection: `user_version` is 6, every `text_hash` is the 32-byte SHA-256 of its chunk text, `embed_attempts` exists, no soft-deleted notes remain, the `walrus` note is purged from both the notes and FTS tables, the live `otter` note is searchable only when a row was seeded, and `integrity_check` returns `ok`.
 ///
 /// # Panics
 /// * If any open, SQL statement, or assertion fails.
@@ -146,7 +153,12 @@ fn upgrade_from_every_prior_version() {
         }
         drop(SqliteStore::open_with_tokenizer(&path, TOK).unwrap());
         let raw = Connection::open(&path).unwrap();
-        assert_eq!(count(&raw, "PRAGMA user_version"), 4, "from {from}");
+        assert_eq!(
+            count(&raw, "SELECT count(*) FROM sqlite_master WHERE name IN ('note_tags', 'note_tags_tag')"),
+            0,
+            "from {from}"
+        );
+        assert_eq!(count(&raw, "PRAGMA user_version"), 6, "from {from}");
         assert_eq!(count(&raw, "SELECT count(*) FROM chunks WHERE length(text_hash) <> 32"), 0, "from {from}");
         let hashes: Vec<(String, Vec<u8>)> = raw
             .prepare("SELECT text, text_hash FROM chunks")
@@ -185,23 +197,21 @@ fn newer_schema_is_refused() {
     assert!(matches!(&err, Error::Storage(m) if m.contains("newer")), "{err}");
 }
 
-/// Checks that `list` rejects `limit: 0`, caps a request for 1000 at 100 items with a next cursor, and returns tags sorted by name.
+/// Checks that `list` rejects `limit: 0`, caps a request for 1000 at 100 items with a next cursor.
 ///
-/// Creates 105 notes, each tagged `b` and `a` in that order, then runs the list query twice. Asserts that the invalid limit returns `Error::InvalidInput`, and that the capped page holds 100 notes with `a` before `b` in every tag list.
 ///
 /// # Panics
 /// * If the store cannot be opened or a note cannot be created, or any assertion fails.
 #[test]
-fn list_limit_validated_and_tags_batched() {
+fn list_limit_validated_and_capped() {
     let s = SqliteStore::open_with_tokenizer(&db("limit"), TOK).unwrap();
     for i in 0..105 {
-        s.create(&note(&format!("n{i}"), "x", &["b", "a"]), &[], false).unwrap();
+        s.create(&note(&format!("n{i}"), "x"), &[], false).unwrap();
     }
     assert!(matches!(s.list(&ListQuery { limit: 0, ..Default::default() }), Err(Error::InvalidInput(_))));
     let page = s.list(&ListQuery { limit: 1000, ..Default::default() }).unwrap();
     assert_eq!(page.items.len(), 100);
     assert!(page.next_cursor.is_some());
-    assert!(page.items.iter().all(|n| n.tags == vec![Tag("a".into()), Tag("b".into())]));
 }
 
 /// Checks that the `write_note` and `edit_note` MCP tools reply with a receipt holding exactly `id`, `updated_at` and `version`, and that the edit bumps the version from 1 to 2.
@@ -246,4 +256,23 @@ async fn write_and_edit_return_receipts() {
         assert_eq!(keys, ["id", "updated_at", "version"], "{reply}");
         assert_eq!(body["version"], version);
     }
+}
+
+#[test]
+fn migration_retains_legacy_rows_until_note_deletion() {
+    // Given a prior database with user metadata.
+    let path = db("legacy");
+    rewind(&path, 3);
+    Connection::open(&path).unwrap().execute("INSERT INTO note_tags VALUES (1, 'legacy')", []).unwrap();
+
+    // When the store upgrades and reads the note.
+    let store = SqliteStore::open_with_tokenizer(&path, TOK).unwrap();
+    let note = store.read_by_title("live").unwrap().unwrap();
+
+    // Then metadata stays private and follows the original delete cascade.
+    let raw = Connection::open(&path).unwrap();
+    assert_eq!(count(&raw, "SELECT count(*) FROM note_tags WHERE tag = 'legacy'"), 1);
+    assert!(serde_json::to_value(&note).unwrap().get("tags").is_none());
+    store.delete(note.id).unwrap();
+    assert_eq!(count(&raw, "SELECT count(*) FROM note_tags"), 0);
 }

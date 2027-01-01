@@ -1,25 +1,25 @@
-//! Hybrid search: FTS5 keyword scores and exact vector scores, fused by convex combination.
+//! Hybrid search: FTS5 keyword, exact vector and one-hop graph scores, fused by convex combination.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::app::{embed_worker, embedding, fuse::fuse, nearest::nearest, query, reembed};
-use crate::domain::{ChunkId, NoteId, SearchHit, SearchRequest, SearchResults, truncate_query};
+use crate::domain::{GRAPH_WEIGHT, NoteId, SearchHit, SearchRequest, SearchResults, truncate_query};
 use crate::error::Result;
 use crate::ports::embedder::{Kind, SharedEmbedder};
 use crate::ports::store::NoteStore;
+
+mod graph;
 
 /// Most hits one search can return.
 const MAX_LIMIT: usize = 100;
 /// Candidates taken from each list before fusion.
 const DEPTH: usize = 100;
-/// Weight of the vector list in the fusion; the keyword list gets `1 - ALPHA`.
-const ALPHA: f64 = 0.5;
 
 /// Runs searches against a [`NoteStore`] and an optional embedder.
 pub struct SearchService {
     store: Arc<dyn NoteStore>,
     embedder: Option<SharedEmbedder>,
+    graph_weight: f64,
 }
 
 impl SearchService {
@@ -32,19 +32,22 @@ impl SearchService {
     /// # Returns
     /// The service.
     pub fn new(store: Arc<dyn NoteStore>, embedder: Option<SharedEmbedder>) -> Self {
-        Self { store, embedder }
+        Self { store, embedder, graph_weight: GRAPH_WEIGHT }
     }
 
     /// Searches notes matching `req.filter`, best first: FTS5 keyword hits and vector hits, each
-    /// up to 100 deep, fused with equal weight. Keyword-only when the embedder is missing, fails
-    /// or panics, or the model identity mismatches. Chunks still pending embedding are found by
-    /// keyword only. Read-only; locks the embedder once for the query vector.
+    /// up to 100 deep, fused by convex combination: the keyword and vector lists share
+    /// `1 - graph_weight` equally, and one-hop neighbours of the top 10 fused notes via
+    /// wikilinks get `graph_weight`; neighbours only re-rank
+    /// notes already retrieved. Keyword-only when the embedder is missing, fails or panics, or the
+    /// model identity mismatches. Chunks still pending embedding are found by keyword only.
+    /// Read-only; locks the embedder once for the query vector.
     ///
     /// # Arguments
     /// * `req` - Query text (cut at the byte cap), hit limit (clamped to 1..=100) and filters.
     ///
     /// # Returns
-    /// Hits with snippets (keyword snippet, else the best chunk's text); hybrid hits carry their
+    /// Complete notes in rank order. Hybrid hits carry their
     /// fused position as `rank`, keyword-only hits their BM25 value. Also reports whether the
     /// search was keyword-only, pending and failed embedding counts, words dropped past the term
     /// cap, and on keyword-only searches any embedder change. No hits when the query has no word.
@@ -75,31 +78,29 @@ impl SearchService {
         let dropped_terms = fts.dropped;
         let keyword = self.store.fts_search(&fts.query, &req.filter, DEPTH)?;
         let Some(vector) = vector else {
-            let hits = keyword
-                .into_iter()
-                .take(limit)
-                .map(|(note_id, rank)| {
-                    Ok(SearchHit { note_id, rank, snippet: self.store.fts_snippet(&fts.query, note_id)? })
-                })
-                .collect::<Result<_>>()?;
+            let hits = self.load_hits(keyword.into_iter().take(limit))?;
             return Ok(keyword_only(hits, dropped_terms));
         };
         let vector = nearest(self.store.as_ref(), &req.filter, &vector, DEPTH)?;
         let kw: Vec<(NoteId, f64)> = keyword.iter().map(|&(n, rank)| (n, -rank)).collect();
         let vec: Vec<(NoteId, f64)> = vector.iter().map(|v| (v.0, v.1)).collect();
-        let chunks: HashMap<NoteId, ChunkId> = vector.into_iter().map(|(n, _, c)| (n, c)).collect();
-        let mut hits = Vec::with_capacity(limit);
-        for (pos, note_id) in fuse(&kw, &vec, ALPHA).into_iter().take(limit).enumerate() {
-            let snippet = if keyword.iter().any(|&(n, _)| n == note_id) {
-                self.store.fts_snippet(&fts.query, note_id)?
-            } else if let Some(c) = chunks.get(&note_id) {
-                self.store.chunk_text(*c)?.unwrap_or_default()
-            } else {
-                String::new()
-            };
-            hits.push(SearchHit { note_id, rank: (pos + 1) as f64, snippet });
-        }
+        let graph = self.graph_list(&kw, &vec)?;
+        let text_weight = (1.0 - self.graph_weight) / 2.0;
+        let fused = fuse(&[(&kw[..], text_weight), (&vec[..], text_weight), (&graph[..], self.graph_weight)]);
+        let ranked = fused.into_iter().take(limit).enumerate().map(|(pos, id)| (id, (pos + 1) as f64));
+        let hits = self.load_hits(ranked)?;
         Ok(SearchResults { keyword_only: false, embedder_changed: None, ..keyword_only(hits, dropped_terms) })
+    }
+
+    /// Load only the final page, skipping notes deleted since ranking.
+    fn load_hits(&self, ranked: impl Iterator<Item = (NoteId, f64)>) -> Result<Vec<SearchHit>> {
+        let mut hits = Vec::new();
+        for (note_id, rank) in ranked {
+            if let Some(note) = self.store.read_by_id(note_id)? {
+                hits.push(SearchHit { note_id, rank, title: note.title, body: note.body, version: note.version });
+            }
+        }
+        Ok(hits)
     }
 
     /// Reads the configured embedder identity and, if it matches `stored`, embeds the query,

@@ -20,11 +20,8 @@ macro_rules! hf {
     };
 }
 
-pub(super) const MODEL: Asset = Asset {
-    url: hf!("onnx/model_quantized.onnx"),
-    archive: None,
-    sha256: "6c9c6101a956d62dfb5e7190c538226c0c5bb9cb27b651234b6df063ee7dbfe4",
-};
+pub(super) const MODEL: Asset =
+    Asset { url: hf!("onnx/model_quantized.onnx"), archive: None, sha256: crate::adapters::ort::BGE_SHA };
 
 pub(super) const TOKENIZER: Asset = Asset {
     url: hf!("tokenizer.json"),

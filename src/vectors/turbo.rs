@@ -89,16 +89,8 @@ impl Turbo {
     ///
     /// # Returns
     /// Number of rows currently in the index.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.index.len()
-    }
-
-    /// Tells whether the index holds no rows.
-    ///
-    /// # Returns
-    /// `true` if the index is empty.
-    pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
     }
 
     /// Builds the index's search caches now, so the first query does not pay for them.

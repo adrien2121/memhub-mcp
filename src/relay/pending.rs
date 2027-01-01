@@ -17,14 +17,14 @@ impl Pending {
     /// # Arguments
     /// * `chunk` - Bytes just forwarded from stdin to the daemon; may split or hold several lines.
     pub fn client_sent(&mut self, chunk: &[u8]) {
-        for msg in frames(&mut self.from_client, chunk) {
+        frames(&mut self.from_client, chunk, |msg| {
             if msg.get("method").is_some()
                 && let Some(id) = msg.get("id")
                 && !self.ids.contains(id)
             {
                 self.ids.push(id.clone());
             }
-        }
+        });
     }
 
     /// Feeds a raw chunk the daemon sent; every complete reply (an `id` with `result` or
@@ -33,12 +33,12 @@ impl Pending {
     /// # Arguments
     /// * `chunk` - Bytes just forwarded from the daemon to stdout.
     pub fn daemon_sent(&mut self, chunk: &[u8]) {
-        for msg in frames(&mut self.from_daemon, chunk) {
+        frames(&mut self.from_daemon, chunk, |msg| {
             let is_reply = msg.get("method").is_none() && (msg.get("result").is_some() || msg.get("error").is_some());
             if let (true, Some(id)) = (is_reply, msg.get("id")) {
                 self.ids.retain(|p| p != id);
             }
-        }
+        });
     }
 
     /// Reports whether no forwarded request is still awaiting its reply.
@@ -50,30 +50,27 @@ impl Pending {
     }
 }
 
-/// Appends `chunk` to `buf`, removes every complete line, and parses each as JSON, flattening
-/// batch arrays into their messages. Malformed lines yield nothing; an unterminated tail stays
-/// in `buf` for the next chunk.
-///
-/// # Arguments
-/// * `buf` - One direction's carry-over buffer of incomplete line bytes.
-/// * `chunk` - Newly received bytes.
-///
-/// # Returns
-/// The parsed messages from the complete lines, in order.
-fn frames(buf: &mut Vec<u8>, chunk: &[u8]) -> Vec<Value> {
-    buf.extend_from_slice(chunk);
-    let Some(end) = buf.iter().rposition(|&b| b == b'\n') else {
-        return Vec::new();
-    };
-    let lines: Vec<u8> = buf.drain(..=end).collect();
-    lines
-        .split(|&b| b == b'\n')
-        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .flat_map(|v| match v {
-            Value::Array(batch) => batch,
-            one => vec![one],
-        })
-        .collect()
+/// Scans only new bytes, buffering split lines and delivering complete messages in order.
+/// Malformed lines are ignored and batches are flattened one level.
+fn frames(buf: &mut Vec<u8>, chunk: &[u8], mut visit: impl FnMut(Value)) {
+    for part in chunk.split_inclusive(|&b| b == b'\n') {
+        if !part.ends_with(b"\n") {
+            buf.extend_from_slice(part);
+            break;
+        }
+        let line = if buf.is_empty() {
+            part
+        } else {
+            buf.extend_from_slice(part);
+            buf.as_slice()
+        };
+        match serde_json::from_slice(line) {
+            Ok(Value::Array(batch)) => batch.into_iter().for_each(&mut visit),
+            Ok(one) => visit(one),
+            Err(_) => {}
+        }
+        buf.clear();
+    }
 }
 
 #[cfg(test)]

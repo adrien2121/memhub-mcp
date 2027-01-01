@@ -1,4 +1,4 @@
-//! Note service: create, read, edit, delete and list notes.
+//! Note service: create, read, edit and delete notes.
 
 use std::sync::Arc;
 
@@ -62,7 +62,7 @@ impl NoteService {
     /// transaction), then wakes the drainer.
     ///
     /// # Arguments
-    /// * `note` - Title, body and tags.
+    /// * `note` - Title, body.
     /// * `overwrite` - Replace the live note with the same title instead of failing.
     ///
     /// # Returns
@@ -83,13 +83,12 @@ impl NoteService {
     }
 
     /// Applies `op` to the note if it is still at `expected_version` (optimistic concurrency).
-    /// When the body changes it is re-chunked and the drainer woken; when only tags change the
-    /// existing chunks and embeddings are kept.
+    /// When the body changes it is re-chunked and the drainer woken.
     ///
     /// # Arguments
     /// * `id` - Note to edit.
     /// * `expected_version` - Version the caller last read.
-    /// * `op` - Replace body, append, replace one Markdown section, or set tags.
+    /// * `op` - Replace body, append, or replace one Markdown section.
     ///
     /// # Returns
     /// The edited note with its incremented version.
@@ -102,19 +101,23 @@ impl NoteService {
     /// * [`Error::Embedder`](crate::error::Error::Embedder) - Tokenising the new body fails.
     /// * [`Error::Storage`](crate::error::Error::Storage) - The store fails.
     pub fn edit(&self, id: NoteId, expected_version: i64, op: EditOp) -> Result<Note> {
-        let note = self.read_id(id)?;
-        let (mut body, mut tags) = (note.body.clone(), note.tags);
-        match op {
-            EditOp::ReplaceBody(text) => body = text,
-            EditOp::Append(text) => body.push_str(&text),
-            EditOp::ReplaceSection { heading, content } => body = section::replace(&body, &heading, &content)?,
-            EditOp::SetTags(new) => tags = new,
-        }
+        let Note { mut body, .. } = self.read_id(id)?;
+        let changed = match op {
+            EditOp::Append(text) => {
+                body.push_str(&text);
+                !text.is_empty()
+            }
+            EditOp::ReplaceBody(text) => std::mem::replace(&mut body, text) != body,
+            EditOp::ReplaceSection { heading, content } => {
+                let text = section::replace(&body, &heading, &content)?;
+                std::mem::replace(&mut body, text) != body
+            }
+        };
         check_body(&body)?;
-        if body == note.body {
-            return self.store.edit(id, expected_version, &body, &tags, &[]);
+        if !changed {
+            return self.store.edit(id, expected_version, &body, &[]);
         }
-        let edited = self.store.edit(id, expected_version, &body, &tags, &self.chunks(&body)?)?;
+        let edited = self.store.edit(id, expected_version, &body, &self.chunks(&body)?)?;
         self.embed_pending();
         Ok(edited)
     }

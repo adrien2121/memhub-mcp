@@ -23,10 +23,10 @@ fn whole(body: &str) -> Vec<NewChunk> {
 #[test]
 fn stale_rechunk_keeps_edited_chunks() -> Result<()> {
     let store = common::store("rechunk_race")?;
-    let note = NewNote { title: "t".into(), body: "old body".into(), tags: vec![] };
+    let note = NewNote { title: "t".into(), body: "old body".into() };
     let created = store.create(&note, &whole("old body"), false)?;
     let read = store.read_by_id(created.id)?.ok_or(Error::NotFound)?;
-    store.edit(created.id, created.version, "new body", &[], &whole("new body"))?;
+    store.edit(created.id, created.version, "new body", &whole("new body"))?;
     store.rechunk(read.id, &read.body, &whole(&read.body))?;
     let texts: Vec<String> =
         store.pending_chunks(memhub_mcp::domain::ChunkId(0), 10)?.into_iter().map(|c| c.text).collect();

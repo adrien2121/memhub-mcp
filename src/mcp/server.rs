@@ -1,6 +1,5 @@
 //! MCP server setup and tool routing.
 
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -28,7 +27,7 @@ impl From<Note> for Receipt {
     /// Builds a receipt from a stored note, keeping only its id, version and update time.
     ///
     /// # Arguments
-    /// * `n` - The note just written or edited; its body and tags are dropped.
+    /// * `n` - The note just written or edited; its body is omitted.
     ///
     /// # Returns
     /// A [`Receipt`] carrying `n.id`, `n.version` and `n.updated_at` (Unix seconds).
@@ -55,7 +54,7 @@ impl MemoryServer {
     /// sessions never outnumber the SQLite read connections.
     ///
     /// # Arguments
-    /// * `notes` - Shared note service backing write/read/edit/delete/list tools.
+    /// * `notes` - Shared note service backing write/read/edit/delete tools.
     /// * `search` - Shared search service backing `search_notes`.
     /// * `reembed` - Shared re-embedding service backing `reembed`.
     ///
@@ -69,7 +68,7 @@ impl MemoryServer {
     /// Waits for a worker slot, runs a service call on a blocking thread, and turns its outcome
     /// into a tool result.
     ///
-    /// The slot is released as soon as `f` finishes (before encoding). Panics in `f` are caught.
+    /// The blocking worker holds the slot through encoding. Tokio reports panics as join errors.
     ///
     /// # Arguments
     /// * `f` - The blocking service call to run; it must not borrow from the caller.
@@ -86,20 +85,18 @@ impl MemoryServer {
         let Ok(slot) = Arc::clone(&self.workers).acquire_owned().await else {
             return failure("internal error: worker pool closed".into());
         };
-        let joined = tokio::task::spawn_blocking(move || {
-            let out = std::panic::catch_unwind(AssertUnwindSafe(f));
-            drop(slot);
-            out
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            match f() {
+                Ok(value) => match rmcp::serde_json::to_string(&value) {
+                    Ok(json) => CallToolResult::success(vec![ContentBlock::text(json)]),
+                    Err(e) => failure(format!("internal error: cannot encode result: {e}")),
+                },
+                Err(e) => failure(e.to_string()),
+            }
         })
-        .await;
-        match joined {
-            Ok(Ok(Ok(value))) => match rmcp::serde_json::to_string(&value) {
-                Ok(json) => CallToolResult::success(vec![ContentBlock::text(json)]),
-                Err(e) => failure(format!("internal error: cannot encode result: {e}")),
-            },
-            Ok(Ok(Err(e))) => failure(e.to_string()),
-            Ok(Err(_)) | Err(_) => failure("internal error: the tool panicked".into()),
-        }
+        .await
+        .unwrap_or_else(|_| failure("internal error: the tool panicked".into()))
     }
 }
 
@@ -108,7 +105,9 @@ impl MemoryServer {
     name = "memhub-mcp",
     instructions = "memhub-mcp is your long-term memory: notes that persist across sessions and projects. \
 Before starting a task, search notes for related past work. After solving a problem, making a decision or \
-learning a fact, save a note. Edit an existing note instead of writing a duplicate."
+learning a fact, save one self-contained fact per note, including caveats. Split longer material into \
+separate notes of at most 150 Unicode characters per body. Search returns complete notes. \
+Edit an existing note instead of writing a duplicate."
 )]
 impl ServerHandler for MemoryServer {}
 
@@ -122,3 +121,6 @@ impl ServerHandler for MemoryServer {}
 pub(crate) fn failure(message: String) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message)])
 }
+
+#[cfg(test)]
+mod tests;

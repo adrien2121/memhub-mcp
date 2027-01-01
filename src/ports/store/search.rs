@@ -9,7 +9,7 @@ pub trait NoteSearch {
     ///
     /// # Arguments
     /// * `query` - FTS5 match expression, already escaped by the caller.
-    /// * `filter` - Tag and update-time filters.
+    /// * `filter` - update-time filters.
     /// * `limit` - Maximum number of results.
     ///
     /// # Returns
@@ -19,23 +19,10 @@ pub trait NoteSearch {
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
     fn fts_search(&self, query: &str, filter: &SearchFilter, limit: usize) -> Result<Vec<(NoteId, f64)>>;
 
-    /// Builds the FTS5 snippet of a note for a query.
-    ///
-    /// # Arguments
-    /// * `query` - FTS5 match expression.
-    /// * `note` - Note to excerpt.
-    ///
-    /// # Returns
-    /// The snippet; empty if the note no longer matches.
-    ///
-    /// # Errors
-    /// * [`crate::error::Error::Storage`] - The storage engine fails.
-    fn fts_snippet(&self, query: &str, note: NoteId) -> Result<String>;
-
     /// Calls `visit` for every stored embedding of a live note matching `filter`.
     ///
     /// # Arguments
-    /// * `filter` - Tag and update-time filters.
+    /// * `filter` - update-time filters.
     /// * `visit` - Receives chunk id, owning note id and the embedding.
     ///
     /// # Errors
@@ -48,7 +35,7 @@ pub trait NoteSearch {
     /// vector index may override it to visit only the index's candidates.
     ///
     /// # Arguments
-    /// * `filter` - Tag and update-time filters.
+    /// * `filter` - update-time filters.
     /// * `_query` - Query embedding; unused by this default.
     /// * `visit` - Receives chunk id, owning note id and the embedding.
     ///
@@ -74,4 +61,18 @@ pub trait NoteSearch {
     /// # Errors
     /// * [`crate::error::Error::Storage`] - The storage engine fails.
     fn chunk_text(&self, chunk: ChunkId) -> Result<Option<String>>;
+
+    /// Scores `candidates` by one-hop graph closeness to `seeds`.
+    /// Each wikilink between distinct notes adds one point in either direction.
+    ///
+    /// # Arguments
+    /// * `seeds` - Notes whose neighbourhood is scored.
+    /// * `candidates` - The only notes that may appear in the result.
+    ///
+    /// # Returns
+    /// `(note, score)` for every candidate scoring above 0, best first, ties by ascending id.
+    ///
+    /// # Errors
+    /// * [`crate::error::Error::Storage`] - The storage engine fails.
+    fn neighbour_scores(&self, seeds: &[NoteId], candidates: &[NoteId]) -> Result<Vec<(NoteId, f64)>>;
 }

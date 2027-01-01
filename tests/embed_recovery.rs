@@ -29,7 +29,7 @@ use memhub_mcp::ports::store::NoteStore;
 /// # Errors
 /// * Propagates write errors.
 fn put(notes: &NoteService, title: &str, body: &str) -> Result<Note> {
-    notes.write(NewNote { title: title.into(), body: body.into(), tags: vec![] }, false)
+    notes.write(NewNote { title: title.into(), body: body.into() }, false)
 }
 
 /// Lists the debug form of the note id of every stored embedding.

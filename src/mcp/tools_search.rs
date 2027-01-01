@@ -7,17 +7,16 @@ use rmcp::{tool, tool_router};
 use serde::Deserialize;
 
 use super::server::MemoryServer;
-use crate::domain::{SearchFilter, SearchRequest, Tag};
+use crate::domain::{SearchFilter, SearchRequest};
 
 #[derive(Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
 struct SearchArgs {
     /// Free-text query; only the first 2 KiB (2,048 bytes) are used.
     query: String,
     /// Most results returned (default 10).
     limit: Option<usize>,
-    /// Only notes with this tag.
-    tag: Option<String>,
     /// Only notes updated at or after this Unix time (seconds).
     updated_after: Option<i64>,
     /// Only notes updated before this Unix time (seconds).
@@ -37,18 +36,17 @@ impl MemoryServer {
     ///
     /// # Arguments
     /// * `a` - Query text (only the first 2,048 bytes are used), result limit (default 10), and
-    ///   optional tag and update-time bounds (Unix seconds).
+    ///   optional update-time bounds (Unix seconds).
     ///
     /// # Returns
     /// The search response as JSON (hits plus `keyword_only`, `pending_embeddings`,
     /// `failed_embeddings`, `embedder_changed` and `dropped_terms`), or an `isError` result if the search fails.
     #[tool(
-        description = "Search notes by text. Results say whether the search was keyword-only and how many chunks still await embedding (`pending_embeddings`; those notes match by keyword only). `embedder_changed` means the configured embedding model differs from the stored vectors: tell the user and offer the `reembed` tool. `dropped_terms` counts query words past the 32-word keyword cap; shorten the query when it is nonzero."
+        description = "Search notes by text. Each hit includes note_id, rank, title, complete body and version. Results say whether the search was keyword-only and how many chunks still await embedding (`pending_embeddings`; those notes match by keyword only). `embedder_changed` means the configured embedding model differs from the stored vectors: tell the user and offer the `reembed` tool. `dropped_terms` counts query words past the 32-word keyword cap; shorten the query when it is nonzero."
     )]
     async fn search_notes(&self, Parameters(a): Parameters<SearchArgs>) -> CallToolResult {
         let search = self.search.clone();
-        let filter =
-            SearchFilter { tag: a.tag.map(Tag), updated_after: a.updated_after, updated_before: a.updated_before };
+        let filter = SearchFilter { updated_after: a.updated_after, updated_before: a.updated_before };
         let request = SearchRequest { query: a.query, limit: a.limit.unwrap_or(10), filter };
         self.call(move || search.search(&request)).await
     }
@@ -68,5 +66,16 @@ impl MemoryServer {
     async fn reembed(&self, Parameters(a): Parameters<ReembedArgs>) -> CallToolResult {
         let reembed = self.reembed.clone();
         self.call(move || reembed.reembed(a.confirm)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SearchArgs;
+
+    #[test]
+    fn rejects_obsolete_tag_filter() {
+        let request = serde_json::json!({"query":"rust", "tag":"project"});
+        assert!(serde_json::from_value::<SearchArgs>(request).is_err());
     }
 }

@@ -1,5 +1,5 @@
 //! End to end over the real server and session transport: duplicate in-flight ids, write/edit
-//! receipts, list limits and body size limit.
+//! receipts, tool discovery and body size limit.
 #![allow(clippy::unwrap_used, clippy::expect_used, missing_docs)]
 
 use std::sync::Arc;
@@ -142,7 +142,7 @@ fn receipt_keys(reply: &Value) -> Vec<String> {
     keys
 }
 
-/// Drives the server end to end over the real session transport: write and edit receipts, list limits, oversized body rejection, and duplicate in-flight request ids.
+/// Drives the server end to end over the real session transport: write and edit receipts, tool discovery, oversized body rejection, and duplicate in-flight request ids.
 ///
 /// Each step asserts the reply shape or error code.
 #[tokio::test(flavor = "multi_thread")]
@@ -154,22 +154,30 @@ async fn mcp_stack_end_to_end() {
     let e = c.call(2, "edit_note", json!({"id":1,"expected_version":1,"append":" more"})).await;
     assert_eq!(receipt_keys(&e), ["id", "updated_at", "version"], "{e}");
 
-    for i in 0..105 {
-        c.call(10 + i, "write_note", json!({"title": format!("n{i}"), "body":"x"})).await;
-    }
-    let zero = c.call(200, "list_notes", json!({"limit":0})).await;
-    assert!(is_error(&zero), "{zero}");
-    let big = c.call(201, "list_notes", json!({"limit":1000})).await;
-    assert!(!is_error(&big), "{big}");
-    let page: Value = from_str(text(&big)).unwrap();
-    let items = page.as_object().unwrap().values().find_map(Value::as_array).expect("item array");
-    assert_eq!(items.len(), 100, "{big}");
+    let result = c.call(3, "search_notes", json!({"query":"hello"})).await;
+    let search: Value = from_str(text(&result)).unwrap();
+    let hit = &search["hits"][0];
+    assert_eq!(*hit, json!({"note_id":1,"rank":hit["rank"],"title":"t","body":"hello more","version":2}));
+    assert!(hit["rank"].is_number());
+
+    c.send(&json!({"jsonrpc":"2.0","id":200,"method":"tools/list"})).await;
+    let discovery = c.next().await;
+    assert_eq!(discovery["id"], 200, "{discovery}");
+    let tools = discovery["result"]["tools"].as_array().expect("tool array");
+    assert!(tools.iter().any(|tool| tool["name"] == "search_notes"));
+    assert!(!tools.iter().any(|tool| tool["name"] == "list_notes"));
+    let write = tools.iter().find(|t| t["name"] == "write_note").unwrap();
+    assert_eq!(write["inputSchema"]["properties"]["body"]["maxLength"], 150);
+    let removed = c.call(201, "list_notes", json!({})).await;
+    assert_eq!(removed["error"]["code"], -32602, "{removed}");
 
     let huge = "a".repeat(MAX_BODY + 1);
     let over = c.call(202, "write_note", json!({"title":"huge","body":huge})).await;
     assert!(is_error(&over), "oversized body accepted");
 
-    // Duplicate while the first (a large write) is still in flight.
+    assert!(text(&over).contains("150") && text(&over).contains("split"), "{over}");
+
+    // Duplicate while the first write is still in flight.
     let slow = "word ".repeat(MAX_BODY / 5 - 1);
     let first = json!({"jsonrpc":"2.0","id":300,"method":"tools/call","params":{"name":"write_note","arguments":{"title":"slow","body":slow}}});
     c.w.write_all(format!("{first}\n{first}\n").as_bytes()).await.unwrap();
@@ -182,7 +190,7 @@ async fn mcp_stack_end_to_end() {
 }
 
 /// Regression: a `MAX_BODY` body that JSON-escapes to six bytes per char (`\u0001`) must still
-/// get a reply over the real session transport, and a body just over `MAX_BODY` the size error.
+/// get a reply over the real session transport, and an oversized legacy request the size error.
 #[tokio::test(flavor = "multi_thread")]
 async fn worst_case_escaped_body_gets_reply() {
     let mut c = Client::start().await;
@@ -191,7 +199,8 @@ async fn worst_case_escaped_body_gets_reply() {
         .await
         .expect("no reply to a MAX_BODY request");
     assert!(!is_error(&ok), "{ok}");
-    let over = "\u{1}".repeat(MAX_BODY + 1);
+    // Even an escaped legacy-size request reaches the body validator.
+    let over = "\u{1}".repeat(1_048_577);
     let err =
         tokio::time::timeout(Duration::from_secs(60), c.call(2, "write_note", json!({"title":"esc2","body":over})))
             .await

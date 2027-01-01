@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use memhub_mcp::app::embed_worker;
 use memhub_mcp::app::notes::NoteService;
-use memhub_mcp::domain::{EditOp, MAX_BODY, NewNote, Note, NoteId, Tag};
+use memhub_mcp::domain::{EditOp, MAX_BODY, NewNote, Note, NoteId};
 use memhub_mcp::error::{Error, Result};
 use memhub_mcp::ports::embedder::{Embedder, Kind, SharedEmbedder, Tokenizer};
 
@@ -79,9 +79,7 @@ fn write_does_not_wait_for_inference() -> Result<()> {
     entered.recv().map_err(|e| Error::Embedder(e.to_string()))?;
     let (done_tx, done) = mpsc::channel();
     let writer = Arc::clone(&svc);
-    std::thread::spawn(move || {
-        done_tx.send(writer.write(NewNote { title: "W".into(), body: "a b".into(), tags: vec![] }, false))
-    });
+    std::thread::spawn(move || done_tx.send(writer.write(NewNote { title: "W".into(), body: "a b".into() }, false)));
     let written = done.recv_timeout(Duration::from_secs(10));
     let _ = release.send(());
     assert_eq!(written.map_err(|e| Error::Storage(e.to_string()))??.title, "W");
@@ -102,14 +100,14 @@ fn write_does_not_wait_for_inference() -> Result<()> {
 /// * Propagates store or write errors.
 fn setup(name: &str) -> Result<(NoteService, Note)> {
     let svc = NoteService::new(common::store(name)?, None, None);
-    let note = NewNote { title: "T".into(), body: "# A\na\n# B\nb\n".into(), tags: vec![] };
+    let note = NewNote { title: "T".into(), body: "# A\na\n# B\nb\n".into() };
     let created = svc.write(note, false)?;
     Ok((svc, created))
 }
 
-/// Applies each edit op in turn (replace section, append, set tags, replace body) and checks the body, tags, and version after each step.
+/// Applies each edit op in turn (replace section, append, replace body) and checks the body and version after each step.
 ///
-/// Asserts the exact body strings and that the final version is 5.
+/// Asserts the exact body strings and that the final version is 4.
 ///
 /// # Errors
 /// * Propagates edit errors.
@@ -123,10 +121,8 @@ fn every_edit_op() -> Result<()> {
     assert_eq!(n.body, "# A\nx\n# B\nb\n");
     let n = svc.edit(n.id, 2, EditOp::Append("tail".into()))?;
     assert_eq!(n.body, "# A\nx\n# B\nb\ntail");
-    let n = svc.edit(n.id, 3, EditOp::SetTags(vec![Tag("k".into())]))?;
-    assert_eq!((n.tags.len(), n.body.len()), (1, 16));
-    let n = svc.edit(n.id, 4, EditOp::ReplaceBody("new".into()))?;
-    assert_eq!((n.body.as_str(), n.version, n.tags.len()), ("new", 5, 1));
+    let n = svc.edit(n.id, 3, EditOp::ReplaceBody("new".into()))?;
+    assert_eq!((n.body.as_str(), n.version), ("new", 4));
     Ok(())
 }
 
@@ -148,9 +144,9 @@ fn edit_errors() -> Result<()> {
     Ok(())
 }
 
-/// Checks that a tags-only edit bumps the version but keeps `updated_at`, while a body edit advances it.
+/// Checks that a same-body edit bumps the version but keeps `updated_at`, while a body edit advances it.
 ///
-/// Sleeps 1.1 s so timestamps differ at second resolution. Asserts version 2 after the tag edit.
+/// Sleeps 1.1 s so timestamps differ at second resolution. Asserts version 2 after the same-body edit.
 ///
 /// # Errors
 /// * Propagates setup and edit errors.
@@ -158,11 +154,11 @@ fn edit_errors() -> Result<()> {
 /// # Panics
 /// Panics on any mismatch.
 #[test]
-fn tags_only_edit_keeps_updated_at() -> Result<()> {
-    let (svc, n) = setup("tags_only_edit_keeps_updated_at")?;
+fn same_body_edit_keeps_updated_at() -> Result<()> {
+    let (svc, n) = setup("same_body_edit_keeps_updated_at")?;
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    let tagged = svc.edit(n.id, 1, EditOp::SetTags(vec![Tag("k".into())]))?;
-    assert_eq!((tagged.updated_at, tagged.version, tagged.tags.len()), (n.updated_at, 2, 1));
+    let unchanged = svc.edit(n.id, 1, EditOp::ReplaceBody(n.body.clone()))?;
+    assert_eq!((unchanged.updated_at, unchanged.version), (n.updated_at, 2));
     let edited = svc.edit(n.id, 2, EditOp::Append("x".into()))?;
     assert!(edited.updated_at > n.updated_at);
     Ok(())
@@ -178,7 +174,7 @@ fn tags_only_edit_keeps_updated_at() -> Result<()> {
 #[test]
 fn validates_titles_and_reads() -> Result<()> {
     let (svc, n) = setup("validates_titles_and_reads")?;
-    let bad = |title: String| svc.write(NewNote { title, body: String::new(), tags: vec![] }, false);
+    let bad = |title: String| svc.write(NewNote { title, body: String::new() }, false);
     assert!(matches!(bad("  ".into()), Err(Error::InvalidInput(_))));
     assert!(matches!(bad("é".repeat(201)), Err(Error::InvalidInput(_))));
     assert!(bad("é".repeat(200)).is_ok());
@@ -188,7 +184,7 @@ fn validates_titles_and_reads() -> Result<()> {
     Ok(())
 }
 
-/// Checks the `MAX_BODY` cap on write and on every edit op: oversized bodies return `TooLarge` and leave the note at version 1, while a body of exactly `MAX_BODY` bytes is accepted.
+/// Checks the `MAX_BODY` cap on write and on every edit op: oversized bodies return `TooLarge` and leave the note at version 1, while a body of exactly `MAX_BODY` Unicode characters is accepted.
 ///
 /// # Errors
 /// * Propagates setup errors.
@@ -198,8 +194,9 @@ fn validates_titles_and_reads() -> Result<()> {
 #[test]
 fn rejects_bodies_over_the_size_cap() -> Result<()> {
     let (svc, n) = setup("rejects_bodies_over_the_size_cap")?;
+    assert_eq!(MAX_BODY, 150);
     let too_big = |r: Result<Note>| matches!(r, Err(Error::TooLarge(len)) if len > MAX_BODY);
-    let big = NewNote { title: "Big".into(), body: "x".repeat(MAX_BODY + 1), tags: vec![] };
+    let big = NewNote { title: "Big".into(), body: "x".repeat(MAX_BODY + 1) };
     assert!(too_big(svc.write(big, false)));
     assert!(matches!(svc.read_title("Big"), Err(Error::NotFound)));
     assert!(too_big(svc.edit(n.id, 1, EditOp::ReplaceBody("x".repeat(MAX_BODY + 1)))));
@@ -207,7 +204,10 @@ fn rejects_bodies_over_the_size_cap() -> Result<()> {
     let section = EditOp::ReplaceSection { heading: "A".into(), content: "x".repeat(MAX_BODY) };
     assert!(too_big(svc.edit(n.id, 1, section)));
     assert_eq!(svc.read_id(n.id)?.version, 1, "rejected edits leave the note untouched");
-    let fits = NewNote { title: "Fits".into(), body: "x".repeat(MAX_BODY), tags: vec![] };
+    let overwrite = NewNote { title: n.title.clone(), body: "🦀".repeat(151) };
+    assert!(matches!(svc.write(overwrite, true), Err(Error::TooLarge(151))));
+    assert_eq!(svc.read_id(n.id)?, n);
+    let fits = NewNote { title: "Fits".into(), body: "🦀".repeat(150) };
     assert!(svc.write(fits, false).is_ok());
     Ok(())
 }

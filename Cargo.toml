@@ -11,15 +11,18 @@ figment = { version = "0.10.19", features = ["toml", "env"] }
 flate2 = "1.1.10"
 fs4 = "1.1.0"
 interprocess = { version = "2.4.7", features = ["tokio"] }
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+rten = { version = "=0.28.0", default-features = false, features = ["onnx_format", "mmap"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rmcp = { version = "=3.7.0", features = ["server", "macros", "transport-io", "transport-async-rw"] }
 rusqlite = { version = "0.41.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 sha2 = "0.10.9"
 tar = "0.4.46"
+tempfile = "3"
 thiserror = "2.0.21"
-tokenizers = "0.23.2"
+tokenizers = { version = "0.23.2", default-features = false, features = ["onig"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-std", "io-util", "sync", "time", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

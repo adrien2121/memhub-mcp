@@ -1,7 +1,7 @@
-//! Read, list and delete on [`NoteService`]: thin pass-throughs to the store.
+//! Read and delete on [`NoteService`]: thin pass-throughs to the store.
 
 use super::NoteService;
-use crate::domain::{ListQuery, Note, NoteId, Page};
+use crate::domain::{Note, NoteId};
 use crate::error::{Error, Result};
 
 impl NoteService {
@@ -35,7 +35,7 @@ impl NoteService {
         self.store.read_by_title(title)?.ok_or(Error::NotFound)
     }
 
-    /// Deletes a note permanently with its search entry, tags and chunks.
+    /// Deletes a note permanently with its search entry, links and chunks.
     ///
     /// # Arguments
     /// * `id` - Note to delete.
@@ -45,20 +45,5 @@ impl NoteService {
     /// * [`Error::Storage`] - The store fails.
     pub fn delete(&self, id: NoteId) -> Result<()> {
         self.store.delete(id)
-    }
-
-    /// Lists live notes matching the query's filters, one page at a time.
-    ///
-    /// # Arguments
-    /// * `query` - Filters, page size and the cursor from the previous page.
-    ///
-    /// # Returns
-    /// One page of notes and the cursor for the next, if any.
-    ///
-    /// # Errors
-    /// * [`Error::InvalidInput`] - The cursor is malformed.
-    /// * [`Error::Storage`] - The store fails.
-    pub fn list(&self, query: ListQuery) -> Result<Page<Note>> {
-        self.store.list(&query)
     }
 }

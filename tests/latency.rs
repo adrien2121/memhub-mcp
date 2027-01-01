@@ -106,7 +106,7 @@ fn seeded_store() -> Arc<SqliteStore> {
     for n in 0..NOTES {
         let chunks: Vec<NewChunk> =
             (0..CHUNKS_PER_NOTE).map(|seq| NewChunk { seq, start: 0, end: 1, text: text(n + seq as usize) }).collect();
-        s.create(&NewNote { title: format!("note {n}"), body: text(n), tags: vec![] }, &chunks, false).unwrap();
+        s.create(&NewNote { title: format!("note {n}"), body: text(n) }, &chunks, false).unwrap();
     }
     let mut seed = 1u64;
     while let pending = s.pending_chunks(memhub_mcp::domain::ChunkId(0), 512).unwrap()

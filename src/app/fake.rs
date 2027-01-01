@@ -18,8 +18,8 @@ pub struct FakeStore {
     notes: Mutex<Vec<Note>>,
     /// Last query passed to `fts_search`.
     pub last_query: Mutex<Option<String>>,
-    /// Number of `fts_snippet` calls.
-    pub snippets: AtomicUsize,
+    /// Number of `read_by_id` calls.
+    pub reads: AtomicUsize,
     /// Recorded embedder identity.
     pub identity: Mutex<Option<String>>,
     /// Calls to `pending_chunks` so far.

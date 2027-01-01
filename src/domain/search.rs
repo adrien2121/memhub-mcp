@@ -2,13 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{SearchHit, Tag};
+use super::SearchHit;
 
 /// Filters applied inside the store's search query.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SearchFilter {
-    /// Only notes carrying this tag.
-    pub tag: Option<Tag>,
     /// Only notes updated at or after this Unix time.
     pub updated_after: Option<i64>,
     /// Only notes updated before this Unix time.
@@ -22,7 +20,7 @@ pub struct SearchRequest {
     pub query: String,
     /// Maximum hits, clamped to 1..=100.
     pub limit: usize,
-    /// Tag and date filters.
+    /// Optional update-time bounds.
     pub filter: SearchFilter,
 }
 

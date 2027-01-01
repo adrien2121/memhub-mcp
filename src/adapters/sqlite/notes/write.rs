@@ -2,19 +2,20 @@
 
 use rusqlite::{Connection, params};
 
+use super::super::links;
 use super::super::{chunks, note_edit, now, storage};
-use super::{by_id, by_title, set_tags};
+use super::{by_id, by_title};
 use crate::domain::{ChunkId, NewChunk, NewNote, Note, NoteId};
 use crate::error::{Error, Result};
 
-/// Inserts a note with its tags and chunks, or, when `overwrite` is set and a live note with the
+/// Inserts a note with chunks, or, when `overwrite` is set and a live note with the
 /// same title (case-insensitive) exists, rewrites that note in place: the title takes the new
-/// casing, and the body, tags and chunks are replaced through the regular edit path (bumping its
+/// casing, and the body and chunks are replaced through the regular edit path (bumping its
 /// version). Runs several statements; call inside a transaction so they commit atomically.
 ///
 /// # Arguments
 /// * `conn` - open database connection.
-/// * `note` - title, body and tags to store.
+/// * `note` - title, body to store.
 /// * `chunks` - the body split into chunks, stored without embeddings.
 /// * `overwrite` - replace a live note with the same title instead of failing.
 ///
@@ -30,11 +31,9 @@ pub fn create(conn: &Connection, note: &NewNote, chunks: &[NewChunk], overwrite:
         if !overwrite {
             return Err(Error::Conflict { existing_id: existing.id });
         }
-        conn.execute("UPDATE notes SET title = ?2 WHERE id = ?1", params![existing.id.0, note.title])
-            .map_err(storage)?;
         let version = existing.version;
-        let existing = Note { title: note.title.clone(), ..existing };
-        return note_edit::update(conn, existing, version, &note.body, &note.tags, chunks);
+        let title = (existing.title != note.title).then_some(note.title.as_str());
+        return note_edit::update(conn, existing, version, title, &note.body, chunks);
     }
     let t = now();
     conn.execute(
@@ -43,13 +42,13 @@ pub fn create(conn: &Connection, note: &NewNote, chunks: &[NewChunk], overwrite:
     )
     .map_err(storage)?;
     let id = NoteId(conn.last_insert_rowid());
-    set_tags(conn, id, &note.tags)?;
+    links::set_links(conn, id, &note.body)?;
     chunks::replace(conn, id, chunks)?;
     Ok((by_id(conn, id)?.ok_or(Error::NotFound)?, Vec::new()))
 }
 
 /// Deletes a live note row outright: the FTS trigger drops its index entry and foreign keys
-/// cascade-delete its tags and chunks, so no text survives. Ids are `AUTOINCREMENT` and never reused.
+/// cascade-delete its links and chunks, so no text survives. Ids are `AUTOINCREMENT` and never reused.
 ///
 /// # Arguments
 /// * `conn` - open database connection.

@@ -23,16 +23,17 @@ pub(crate) fn check_title(title: &str) -> Result<()> {
     Ok(())
 }
 
-/// Rejects a body larger than [`MAX_BODY`] bytes of UTF-8.
+/// Rejects a body larger than [`MAX_BODY`] Unicode characters.
 ///
 /// # Arguments
 /// * `body` - Proposed note body, after any edit is applied.
 ///
 /// # Errors
-/// * [`Error::TooLarge`] - The body exceeds the limit; carries its byte length.
+/// * [`Error::TooLarge`] - The body exceeds the limit; carries its character count.
 pub(crate) fn check_body(body: &str) -> Result<()> {
-    if body.len() > MAX_BODY {
-        return Err(Error::TooLarge(body.len()));
+    let count = body.chars().count();
+    if count > MAX_BODY {
+        return Err(Error::TooLarge(count));
     }
     Ok(())
 }

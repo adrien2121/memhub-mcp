@@ -28,8 +28,7 @@ pub(super) fn root_certs(cert_file: Option<&OsStr>) -> Result<RootCerts> {
         return Ok(RootCerts::PlatformVerifier);
     };
     let label = Path::new(path).display();
-    let pem = std::fs::read(path)
-        .map_err(|e| io::Error::new(e.kind(), format!("SSL_CERT_FILE {label}: {e}")))?;
+    let pem = std::fs::read(path).map_err(|e| io::Error::new(e.kind(), format!("SSL_CERT_FILE {label}: {e}")))?;
     let mut certs = Vec::new();
     for item in ureq::tls::parse_pem(&pem) {
         match item {
@@ -58,10 +57,8 @@ pub(super) fn root_certs(cert_file: Option<&OsStr>) -> Result<RootCerts> {
 ///   `url`.
 pub(super) fn download(url: &str) -> Result<Vec<u8>> {
     let roots = root_certs(std::env::var_os("SSL_CERT_FILE").as_deref())?;
-    let agent = ureq::Agent::config_builder()
-        .tls_config(TlsConfig::builder().root_certs(roots).build())
-        .build()
-        .new_agent();
+    let agent =
+        ureq::Agent::config_builder().tls_config(TlsConfig::builder().root_certs(roots).build()).build().new_agent();
     agent
         .get(url)
         .call()

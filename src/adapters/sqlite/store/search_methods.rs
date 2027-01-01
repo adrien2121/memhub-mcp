@@ -1,6 +1,6 @@
-//! `NoteSearch` impl: keyword search, snippets and embedding scans.
+//! `NoteSearch` impl: keyword search and embedding scans.
 
-use super::super::{SqliteStore, chunks, fts};
+use super::super::{SqliteStore, chunks, fts, links};
 use crate::domain::{ChunkId, NoteId, SearchFilter};
 use crate::error::Result;
 use crate::ports::store::NoteSearch;
@@ -10,7 +10,7 @@ impl NoteSearch for SqliteStore {
     ///
     /// # Arguments
     /// * `query` - FTS5 match expression.
-    /// * `filter` - optional tag and `updated_at` range restricting which notes match.
+    /// * `filter` - optional `updated_at` range restricting which notes match.
     /// * `limit` - maximum number of hits.
     ///
     /// # Returns
@@ -23,26 +23,11 @@ impl NoteSearch for SqliteStore {
         self.read(|c| fts::search(c, query, filter, limit))
     }
 
-    /// Builds a highlighted excerpt of `note` around the terms of an FTS5 `query`.
-    ///
-    /// # Arguments
-    /// * `query` - FTS5 match expression, as passed to `fts_search`.
-    /// * `note` - the note to excerpt.
-    ///
-    /// # Returns
-    /// The snippet text produced by the FTS5 `snippet` function.
-    ///
-    /// # Errors
-    /// * [`Error::Storage`](crate::error::Error::Storage) - the pool fails or the SQLite query fails.
-    fn fts_snippet(&self, query: &str, note: NoteId) -> Result<String> {
-        self.read(|c| fts::snippet(c, query, note))
-    }
-
     /// Streams every embedded chunk of a live note matching `filter` to `visit`, read from SQLite on
     /// a pooled read connection (not from the in-memory vector index).
     ///
     /// # Arguments
-    /// * `filter` - optional tag and `updated_at` range.
+    /// * `filter` - optional `updated_at` range.
     /// * `visit` - called with chunk id, note id and the decoded embedding; the slice is only valid
     ///   during the call.
     ///
@@ -56,7 +41,7 @@ impl NoteSearch for SqliteStore {
     /// the index's candidates are visited; otherwise every embedded chunk matching `filter` is.
     ///
     /// # Arguments
-    /// * `filter` - optional tag and `updated_at` range; any non-default filter forces a full scan.
+    /// * `filter` - optional `updated_at` range; any non-default filter forces a full scan.
     /// * `query` - the query embedding.
     /// * `visit` - called with chunk id, note id and the stored embedding; the slice is only valid
     ///   during the call.
@@ -85,5 +70,21 @@ impl NoteSearch for SqliteStore {
     /// * [`Error::Storage`](crate::error::Error::Storage) - the pool fails or the SQLite query fails.
     fn chunk_text(&self, chunk: ChunkId) -> Result<Option<String>> {
         self.read(|c| chunks::text(c, chunk))
+    }
+
+    /// Scores `candidates` by wikilinks to `seeds`, on a
+    /// pooled read connection.
+    ///
+    /// # Arguments
+    /// * `seeds` - Notes whose neighbourhood is scored.
+    /// * `candidates` - The only notes that may appear in the result.
+    ///
+    /// # Returns
+    /// `(note, score)` for every candidate scoring above 0, best first, ties by ascending id.
+    ///
+    /// # Errors
+    /// * [`Error::Storage`](crate::error::Error::Storage) - the pool fails or the query fails.
+    fn neighbour_scores(&self, seeds: &[NoteId], candidates: &[NoteId]) -> Result<Vec<(NoteId, f64)>> {
+        self.read(|c| links::neighbour_scores(c, seeds, candidates))
     }
 }

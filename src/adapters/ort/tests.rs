@@ -7,7 +7,7 @@ use crate::ports::embedder::{Embedder, Kind};
 
 /// Loads the embedder from the user's configuration so model-backed tests can skip cleanly.
 ///
-/// Prints a skip notice to stderr only when `model.onnx` or the onnxruntime dylib is missing.
+/// Prints a skip notice to stderr only when `model.onnx` or the tokenizer is missing.
 ///
 /// # Returns
 /// `None` when the config fails to load or those files are missing; otherwise the embedder.
@@ -17,7 +17,7 @@ use crate::ports::embedder::{Embedder, Kind};
 fn embedder() -> Option<OrtEmbedder> {
     let config = Config::load().ok()?;
     let dir = &config.embedder.model_dir;
-    if !dir.join("model.onnx").exists() || !config.embedder.ort_dylib.exists() {
+    if !dir.join("model.onnx").exists() || !dir.join("tokenizer.json").exists() {
         eprintln!("skipped: no model in {}", dir.display());
         return None;
     }
@@ -68,7 +68,7 @@ fn bge_small_default_config() {
     assert_eq!(spans, vec![(0, 5), (6, 11)]);
     assert_eq!(e.tokenizer().max_tokens(), 510);
 
-    let big = "Notes about sqlite and vectors.\n\n".repeat(crate::domain::MAX_BODY / 33);
+    let big = "Notes about sqlite and vectors.\n\n".repeat(1_048_576 / 33);
     let before = rss_mb();
     let chunks = crate::app::chunk::split(&big, e.tokenizer().as_ref()).unwrap_or_default();
     eprintln!("rss before/after chunking a 1 MiB body: {before} / {}", rss_mb());
@@ -91,4 +91,39 @@ fn bge_prefix_applies_to_queries_only() {
     let bge = "Represent this sentence for searching relevant passages: ";
     assert_eq!(prefixed(&cfg, "rust", Kind::Query), format!("{bge}rust"));
     assert_eq!(prefixed(&cfg, "rust", Kind::Document), "rust");
+}
+
+#[test]
+fn pinned_bge_runs_without_ort_and_invalidates_old_vectors() -> Result<()> {
+    let mut config = Config::load()?;
+    let dir = &config.embedder.model_dir;
+    if !dir.join("model.onnx").exists() {
+        return Ok(());
+    }
+    let fingerprint = ModelIdentity::compute(&config.embedder, &dir.join("model.onnx"), &dir.join("tokenizer.json"))?;
+    if !fingerprint.uses_bge() {
+        return Ok(());
+    }
+    config.embedder.ort_dylib = dir.join("absent-library");
+    let mut model = OrtEmbedder::load(&config)?;
+    assert!(model.identity().ends_with(" engine=rten-bge-v1"));
+    assert_eq!(fingerprint.to_string(), model.identity());
+    // Compare against the original ONNX graph, including its explicit GELU and dynamic shapes.
+    let original = rten::Model::load_file(dir.join("model.onnx")).map_err(err)?;
+    for text in ["sqlite", "How do I recover a database after an interrupted migration?"] {
+        let ids = model.encode(text, Kind::Document)?.get_ids().iter().map(|&x| x as i32).collect::<Vec<_>>();
+        let n = ids.len();
+        let mask = vec![1i32; n];
+        let types = vec![0i32; n];
+        let mut inputs = Vec::new();
+        for (key, data) in [("input_ids", ids), ("attention_mask", mask), ("token_type_ids", types)] {
+            let value = rten::Value::from_shape([1, n], data).map_err(err)?;
+            inputs.push((original.node_id(key).map_err(err)?, value.into()));
+        }
+        let output = original.node_id("last_hidden_state").map_err(err)?;
+        let [state] = original.run_n(inputs, [output], None).map_err(err)?;
+        let (_, values) = state.into_shape_vec::<f32, 3>().map_err(err)?;
+        assert_eq!(model.embed(text, Kind::Document)?, &values[..384]);
+    }
+    Ok(())
 }

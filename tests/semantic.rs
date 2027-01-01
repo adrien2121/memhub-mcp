@@ -33,9 +33,9 @@ fn services(store: &Arc<dyn NoteStore>, e: &SharedEmbedder) -> Result<(NoteServi
     ))
 }
 
-/// Builds a `NewNote` with the given title and body and no tags.
+/// Builds a `NewNote` with the given title and body.
 fn note(title: &str, body: &str) -> NewNote {
-    NewNote { title: title.into(), body: body.into(), tags: vec![] }
+    NewNote { title: title.into(), body: body.into() }
 }
 
 /// Runs `query` through `svc` with limit 10 and no filter.
@@ -93,7 +93,7 @@ fn model_mismatch_is_keyword_only_until_reembed() -> Result<()> {
     Ok(())
 }
 
-/// Proves a fact buried deep in a long note is found through its chunk. A roughly 1500-word note ends with a zebra-migration sentence, next to a short note. The long note must split into more than 10 chunks, and a misspelled query must rank it first with a snippet containing `zebra migration`.
+/// Proves a fact buried deep in a long note is found through its chunk. A roughly 1500-word note ends with a zebra-migration sentence, next to a short note. The long note must split into more than 10 chunks, and a misspelled query must rank it first with its complete body.
 #[test]
 fn late_fact_in_long_note_is_found_through_its_chunk() -> Result<()> {
     let store: Arc<dyn NoteStore> = common::store("late")?;
@@ -101,7 +101,8 @@ fn late_fact_in_long_note_is_found_through_its_chunk() -> Result<()> {
     let (notes, searcher) = services(&store, &e)?;
     let mut body: String = (0..1500).map(|i| format!("lorem{} ", i % 50)).collect();
     body.push_str("the zebra migration happens in winter");
-    let long = notes.write(note("long", &body), false)?;
+    let chunks = memhub_mcp::app::chunk::split(&body, &common::FakeTokenizer { max_tokens: 128 })?;
+    let long = store.create(&note("long", &body), &chunks, false)?;
     notes.write(note("short", "cats sleep a lot"), false)?;
     let chunks = store.pending_count()? + {
         let mut n = 0;
@@ -113,11 +114,11 @@ fn late_fact_in_long_note_is_found_through_its_chunk() -> Result<()> {
     let res = search(&searcher, "zebrra migrashun")?;
     assert!(!res.keyword_only);
     assert_eq!(res.hits[0].note_id, long.id);
-    assert!(res.hits[0].snippet.contains("zebra migration"));
+    assert_eq!(res.hits[0].body, body);
     Ok(())
 }
 
-/// Proves keyword and vector lists fuse by rank for query `apple`. Note `two` (apple only) ranks first, note `one` (apple banana) second, and note `three` (vector only, snippet `cherry`) third, with ranks 1, 2, 3.
+/// Proves keyword and vector lists fuse by rank for query `apple`. Note `two` (apple only) ranks first, note `one` (apple banana) second, and note `three` (vector only, body `cherry`) third, with ranks 1, 2, 3.
 #[test]
 fn hybrid_fuses_keyword_and_vector_lists() -> Result<()> {
     let store: Arc<dyn NoteStore> = common::store("fusion")?;
@@ -132,7 +133,7 @@ fn hybrid_fuses_keyword_and_vector_lists() -> Result<()> {
     let ids: Vec<_> = res.hits.iter().map(|h| h.note_id).collect();
     assert_eq!(ids, vec![best.id, both.id, vector_only.id]);
     assert_eq!(res.hits.iter().map(|h| h.rank).collect::<Vec<_>>(), vec![1.0, 2.0, 3.0]);
-    assert_eq!(res.hits[2].snippet, "cherry");
+    assert_eq!(res.hits[2].body, "cherry");
     Ok(())
 }
 
